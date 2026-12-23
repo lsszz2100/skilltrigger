@@ -1,0 +1,62 @@
+[
+  {
+    "query": "Can you put together my weekly report from the repo? I need to send it to my manager before our 1:1.",
+    "should_trigger": true,
+    "split": "train"
+  },
+  {
+    "query": "what did I actually do this week — check my commits in ~/work/api-gateway and give me a short summary",
+    "should_trigger": true,
+    "split": "train"
+  },
+  {
+    "query": "Draft my standup update for Friday from the PRs that merged this week.",
+    "should_trigger": true,
+    "split": "train"
+  },
+  {
+    "query": "Summarize this week's progress into a status update for the team, under 8 bullets please.",
+    "should_trigger": true,
+    "split": "train"
+  },
+  {
+    "query": "I've been heads-down on billing all week. Look at the git log and write up something I can paste into Slack for my lead.",
+    "should_trigger": true,
+    "split": "validation"
+  },
+  {
+    "query": "Turn my notes into a progress update: Tuesday fixed the retry logic, Wednesday reviewed schema migration, Thursday wrote two tests for the timeout path.",
+    "should_trigger": true,
+    "split": "validation"
+  },
+  {
+    "query": "Give me a work log for the past seven days from the backend directory.",
+    "should_trigger": true,
+    "split": "validation"
+  },
+  {
+    "query": "Write a monthly report of Q4 revenue from this CSV.",
+    "should_trigger": false,
+    "split": "train"
+  },
+  {
+    "query": "Can you review this pull request and tell me whether the retry logic is right?",
+    "should_trigger": false,
+    "split": "train"
+  },
+  {
+    "query": "Generate a changelog for v2.4.0 from the commits since the last tag.",
+    "should_trigger": false,
+    "split": "train"
+  },
+  {
+    "query": "Summarize this article for me in three bullets.",
+    "should_trigger": false,
+    "split": "validation"
+  },
+  {
+    "query": "Set up a GitHub Action that posts a message to Slack every hour.",
+    "should_trigger": false,
+    "split": "validation"
+  }
+]

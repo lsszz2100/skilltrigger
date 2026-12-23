@@ -1,0 +1,172 @@
+<div align="center">
+
+# skilltrigger
+
+**Does your Agent Skill actually trigger? Measure it.**
+
+[![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-3776AB)](https://www.python.org/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-15803D)](LICENSE)
+[![Dependencies: none](https://img.shields.io/badge/dependencies-none-555555)](skilltrigger.py)
+[![Tests: 38](https://img.shields.io/badge/tests-38%20passing-15803D)](tests/test_skilltrigger.py)
+
+[English](README.md) · [한국어](docs/README.ko.md) · [日本語](docs/README.ja.md) · [简体中文](docs/README.zh.md)
+
+</div>
+
+A skill only helps when the agent activates it. At startup an agent loads only each skill's
+`name` and `description` (progressive disclosure, level 1) — so the description carries the whole
+load of triggering. If it is vague, the skill sits unused; if it is too broad, it fires on the
+wrong tasks.
+
+`skilltrigger` runs a set of labelled queries through your agent, counts how often the skill
+was invoked, and reports a trigger rate and PASS/FAIL per query — the evaluation loop described
+in the Agent Skills documentation, in one zero-dependency file.
+
+## Quick start
+
+```sh
+pipx install git+https://github.com/lsszz2100/skilltrigger
+cd my-skill/          # a directory with SKILL.md and eval_queries.json
+skilltrigger .
+```
+
+No install, no model call — preview the report with the bundled offline stand-in:
+
+```sh
+python3 skilltrigger.py examples/weekly-report --agent demo --seed 11
+```
+
+```text
+Skill: weekly-report   Queries: 12   Runs each: 3   Threshold: 0.50
+Agent: demo
+Note: demo agent is a local stand-in. No model was called; treat these numbers as a format preview only.
+
+ #  Expect  Rate   Result  Query
+------------------------------------------------------------------------
+ 1  yes     1/3    FAIL  Can you put together my weekly report from the repo? I need t…
+ 2  yes     3/3    PASS  what did I actually do this week — check my commits in ~/work…
+ ...
+ 8  no      2/3    FAIL  Write a monthly report of Q4 revenue from this CSV.
+ 9  no      2/3    FAIL  Can you review this pull request and tell me whether the retr…
+ ...
+
+Passed 9/12 (75%) · false negatives 1 · false positives 2
+  Should have triggered but did not:
+    - Can you put together my weekly report from the repo? I need to send it to my manager befo…
+  Triggered but should not have:
+    - Write a monthly report of Q4 revenue from this CSV.
+    - Can you review this pull request and tell me whether the retry logic is right?
+Hint: a miss usually means the description is too narrow — add the user's goal and the words they would use ("even if they don't say ...").
+Hint: an unwanted trigger usually means the description is too broad — state what the skill does not do and where it stops.
+```
+
+With the real Claude Code CLI (your own usage applies):
+
+```sh
+skilltrigger examples/weekly-report          # runs: claude -p "<query>" --output-format json
+skilltrigger my-skill --json --fail-under 0.9   # CI-friendly report
+skilltrigger my-skill --dry-run                  # show the exact commands, run nothing
+```
+
+## The eval file
+
+`eval_queries.json` in the skill directory (or `-q PATH`) is a JSON array in the format the
+Agent Skills documentation uses:
+
+```json
+[
+  { "query": "Can you put together my weekly report from the repo? I need it for my 1:1.", "should_trigger": true },
+  { "query": "Generate a changelog for v2.4.0 from the commits since the last tag.", "should_trigger": false }
+]
+```
+
+- Around 20 queries: 8–10 that **should** trigger and 8–10 that **should not**.
+- The most useful negatives are **near-misses** — queries that share words with your skill but need
+  something else (`changelog from commits` vs `weekly report from commits`).
+- For positives, mix formal and casual phrasing, and include cases that do not name the domain
+  directly ("my lead wants a summary of what I did this week").
+- Optional `"split": "train"` or `"validation"` tags let you tune on one half and check the other
+  (`--split train`). Keeping a validation set is how you avoid overfitting the description to
+  the queries you tuned on.
+
+## How a trigger is detected
+
+| Agent | How to call it | Trigger check |
+| --- | --- | --- |
+| Claude Code | default: `claude -p {query} --output-format json` | JSON contains a `tool_use` entry named `Skill` whose input names this skill |
+| Any other CLI | `--cmd 'my-agent run {query}'` | add `--regex '"skill": "my-skill"'` to match its stdout |
+
+The query is passed as a single argument, never through a shell. `{query}` is replaced inside the
+already-split argument list, so quotes and shell characters in a query stay inert. A command without
+a `{query}` placeholder gets the query appended as its last argument.
+
+## Options
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `-q, --queries PATH` | `<skill>/eval_queries.json` | Eval query file |
+| `--agent claude\|demo` | `claude` | Run the Claude Code CLI, or the offline stand-in |
+| `--cmd TEMPLATE` | — | Command template for another agent (`{query}` placeholder) |
+| `--regex PATTERN` | — | Detect a trigger by regex on stdout instead of the Claude JSON check |
+| `--runs N` | `3` | Runs per query (models are nondeterministic; 3 is a sensible start) |
+| `--threshold X` | `0.5` | A should-trigger query passes at rate ≥ X; a should-not-trigger query passes below X |
+| `--timeout SEC` | `180` | Time limit per run |
+| `--cwd DIR` | current directory | Working directory for the agent command |
+| `--split all\|train\|validation` | `all` | Only run queries tagged with this split |
+| `--fail-under X` | `1.0` | Exit 1 when the pass fraction is below X |
+| `--json` | off | Machine-readable report |
+| `--dry-run` | off | Print the commands that would run |
+| `--seed N` | `7` | Seed for the demo agent's deterministic draw |
+
+**Exit codes:** `0` every query passed (or pass fraction ≥ `--fail-under`), `1` below that, `2` a
+skill, query file, option or command could not be used.
+
+## The loop it fits in
+
+1. Write 20 queries with labels.
+2. Run. Read the two lists: misses (description too narrow) and unwanted triggers (too broad).
+3. Revise the description — add the user's goal and their words for misses; add boundaries
+   ("does not generate changelogs") for false triggers. Do not paste words from failed queries;
+   describe the category.
+4. Repeat on the train split, pick the best iteration by the validation split, then check a few
+   fresh queries. The Agent Skills docs put about five iterations as the usual limit.
+
+Sources for that method: the Agent Skills documentation —
+[Optimizing skill descriptions](https://agentskills.io) and
+[the open specification](https://github.com/agentskills/agentskills/tree/main/docs/skill-creation).
+
+## What it is not
+
+- **Not an output-quality evaluator.** It answers "did the skill fire?", not "was the answer good?".
+- **Not a security scanner.** Review third-party skills before installing them.
+- **The demo agent is a stand-in.** It hashes word overlap to imitate trigger rates so you can see
+  the report format offline. It says nothing about a real model. Every report it produces is
+  labelled as a preview.
+- **Small samples are noisy.** Three runs per query separate 0/3 from 3/3 well and 1/3 from 2/3
+  poorly. Raise `--runs` when a query sits near the threshold.
+- Detection depends on how your agent reports tool calls. The Claude Code check follows the JSON
+  shape shown in the official docs; for other agents use `--regex` on their output.
+
+## Repository layout
+
+```text
+skilltrigger.py                      the tool, standard library only
+examples/weekly-report/
+  SKILL.md                           a spec-shaped example skill
+  eval_queries.json                  12 labelled queries (7 should, 5 should not)
+  scripts/commit_digest.py           the skill's bundled helper script
+tests/test_skilltrigger.py           38 unit and end-to-end tests
+docs/                                README and activity in ko / ja / zh
+```
+
+## Development
+
+```sh
+python3 -m unittest discover -s tests -v
+python3 skilltrigger.py examples/weekly-report --agent demo --seed 7
+```
+
+CI runs the tests on Python 3.9–3.13 and checks that the example skill passes the demo run.
+Built with no runtime dependencies so it installs anywhere Python does.
+
+[License](LICENSE) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md) · [Activity](docs/ACTIVITY.md)

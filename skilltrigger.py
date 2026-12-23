@@ -1,0 +1,552 @@
+#!/usr/bin/env python3
+"""skilltrigger — measure whether an Agent Skill actually triggers.
+
+An Agent Skill only helps when the agent activates it. Agents decide activation
+from the skill's ``name`` and ``description`` (progressive disclosure, level 1),
+so the description carries the whole load.
+
+This tool runs a set of labelled queries through your agent, counts how often
+the skill was invoked, and reports a trigger rate per query with a pass/fail
+result. It is a zero-dependency implementation of the evaluation loop described
+in the Agent Skills documentation ("Optimizing skill descriptions" and
+"Evaluating skills").
+
+Standard library only. Python 3.9+.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import re
+import shlex
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+
+__version__ = "0.1.0"
+
+DEFAULT_RUNS = 3
+DEFAULT_THRESHOLD = 0.5
+DEFAULT_TIMEOUT = 180.0
+
+# The Claude Code invocation recommended by the Agent Skills documentation.
+CLAUDE_TEMPLATE = "claude -p {query} --output-format json"
+
+# Words too common to say anything about what a skill does.
+STOPWORDS = {
+    "about", "after", "again", "also", "and", "any", "are", "asked", "asks",
+    "but", "can", "could", "does", "doesn", "done", "each", "even", "for",
+    "from", "get", "give", "given", "has", "have", "help", "helps", "here",
+    "how", "into", "its", "just", "like", "make", "more", "most", "need",
+    "not", "one", "only", "other", "our", "out", "over", "own", "per",
+    "please", "same", "say", "says", "should", "some", "such", "than",
+    "that", "the", "their", "them", "then", "there", "these", "they",
+    "this", "those", "through", "too", "under", "use", "used", "user",
+    "uses", "using", "very", "want", "wants", "was", "way", "were", "what",
+    "when", "where", "which", "while", "who", "will", "with", "without",
+    "would", "you", "your", "skill", "skills",
+}
+
+
+class SkillError(Exception):
+    """The skill directory or its SKILL.md could not be read."""
+
+
+class QueryError(Exception):
+    """The eval query file is missing or malformed."""
+
+
+class RunnerError(Exception):
+    """The agent command could not be started."""
+
+
+def _strip_quotes(value: str) -> str:
+    value = value.strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+        inner = value[1:-1]
+        if value[0] == '"':
+            inner = inner.replace('\\"', '"').replace("\\n", "\n")
+        return inner
+    return value
+
+
+def parse_frontmatter(text: str) -> Dict[str, str]:
+    """Read the top-level scalar fields of a SKILL.md YAML frontmatter.
+
+    Only what this tool needs: ``name`` and ``description``. Handles plain
+    values, quoted values and the folded (``>``) / literal (``|``) block
+    scalars that descriptions commonly use. Unknown fields are ignored.
+    """
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        raise SkillError("SKILL.md must start with a YAML frontmatter block (---).")
+    end = None
+    for i in range(1, len(lines)):
+        if lines[i].strip() == "---":
+            end = i
+            break
+    if end is None:
+        raise SkillError("SKILL.md frontmatter is not closed with ---.")
+
+    fields: Dict[str, str] = {}
+    i = 1
+    while i < end:
+        line = lines[i]
+        if not line.strip() or line.lstrip().startswith("#"):
+            i += 1
+            continue
+        if line[0] in (" ", "\t"):
+            # Continuation of a field we do not need, or stray indentation.
+            i += 1
+            continue
+        if ":" not in line:
+            i += 1
+            continue
+        key, _, rest = line.partition(":")
+        key = key.strip()
+        rest = rest.strip()
+        if rest in (">", "|", ">-", "|-", ">+", "|+"):
+            block: List[str] = []
+            i += 1
+            while i < end and (lines[i].strip() == "" or lines[i][0] in (" ", "\t")):
+                block.append(lines[i].strip())
+                i += 1
+            joiner = " " if rest.startswith(">") else "\n"
+            fields[key] = joiner.join(part for part in block if part != "")
+            continue
+        fields[key] = _strip_quotes(rest)
+        i += 1
+    return fields
+
+
+def load_skill(skill_dir: Path) -> Dict[str, str]:
+    """Load name and description from ``<skill_dir>/SKILL.md``."""
+    skill_dir = skill_dir.resolve()
+    path = skill_dir / "SKILL.md"
+    if not path.is_file():
+        raise SkillError(f"No SKILL.md found in {skill_dir}")
+    fields = parse_frontmatter(path.read_text(encoding="utf-8"))
+    name = fields.get("name", "").strip()
+    description = fields.get("description", "").strip()
+    if not name:
+        raise SkillError("SKILL.md frontmatter has no 'name' field.")
+    if not description:
+        raise SkillError("SKILL.md frontmatter has no 'description' field.")
+    return {"name": name, "description": description, "dir": str(skill_dir)}
+
+
+def load_queries(path: Path) -> List[Dict[str, Any]]:
+    """Load eval queries: a JSON list of {query, should_trigger[, split]}."""
+    if not path.is_file():
+        raise QueryError(f"Query file not found: {path}")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        raise QueryError(f"Query file is not valid JSON: {exc}") from exc
+    if not isinstance(data, list):
+        raise QueryError("Query file must be a JSON array of {query, should_trigger} objects.")
+    queries: List[Dict[str, Any]] = []
+    for idx, item in enumerate(data, start=1):
+        if not isinstance(item, dict):
+            raise QueryError(f"Query #{idx} must be an object.")
+        query = item.get("query")
+        should = item.get("should_trigger")
+        if not isinstance(query, str) or not query.strip():
+            raise QueryError(f"Query #{idx} has no non-empty 'query' string.")
+        if not isinstance(should, bool):
+            raise QueryError(f"Query #{idx} needs a boolean 'should_trigger'.")
+        entry: Dict[str, Any] = {"query": query, "should_trigger": should}
+        split = item.get("split")
+        if split is not None:
+            if split not in ("train", "validation"):
+                raise QueryError(
+                    f"Query #{idx} has split={split!r}; use \"train\" or \"validation\"."
+                )
+            entry["split"] = split
+        queries.append(entry)
+    if not queries:
+        raise QueryError("Query file is empty.")
+    return queries
+
+
+def build_command(template: str, query: str) -> List[str]:
+    """Turn a command template into an argv list with the query kept in one argument.
+
+    ``{query}`` is replaced inside the already-split argument, so spaces, quotes
+    and shell characters in the query never reach a shell. If the template has
+    no placeholder the query is appended as the last argument.
+    """
+    argv = shlex.split(template)
+    if not argv:
+        raise RunnerError("Agent command template is empty.")
+    replaced = False
+    out: List[str] = []
+    for arg in argv:
+        if "{query}" in arg:
+            out.append(arg.replace("{query}", query))
+            replaced = True
+        else:
+            out.append(arg)
+    if not replaced:
+        out.append(query)
+    return out
+
+
+def detect_claude_trigger(stdout: str, skill_name: str) -> Optional[bool]:
+    """Return True/False, or None when the output is not the expected JSON.
+
+    Matches the Claude Code ``-p --output-format json`` shape: a tool_use entry
+    named ``Skill`` whose input names this skill. The whole document is walked
+    so the same check works whichever list (``messages`` or a variant) holds it.
+    """
+    try:
+        doc = json.loads(stdout)
+    except ValueError:
+        return None
+    wanted = skill_name.strip().lower()
+
+    def walk(node: Any) -> bool:
+        if isinstance(node, dict):
+            if str(node.get("type", "")).lower() == "tool_use":
+                tool = str(node.get("name", "")).lower()
+                if tool in ("skill", "skills"):
+                    payload = node.get("input") or node.get("arguments") or {}
+                    if isinstance(payload, dict):
+                        for key in ("skill", "skill_name", "name", "skillName"):
+                            value = payload.get(key)
+                            if isinstance(value, str) and value.strip().lower() == wanted:
+                                return True
+            return any(walk(v) for v in node.values())
+        if isinstance(node, list):
+            return any(walk(v) for v in node)
+        return False
+
+    return walk(doc)
+
+
+def detect_regex(stdout: str, pattern: str) -> bool:
+    try:
+        return re.search(pattern, stdout) is not None
+    except re.error as exc:
+        raise RunnerError(f"Invalid --regex pattern: {exc}") from exc
+
+
+def _tokens(text: str) -> Set[str]:
+    return {w for w in re.findall(r"[a-z0-9][a-z0-9-]{2,}", text.lower()) if w not in STOPWORDS}
+
+
+def detect_demo(query: str, description: str, skill_name: str, run: int, seed: int) -> bool:
+    """Offline stand-in for a real agent. No model call is made.
+
+    A deterministic heuristic over description/query word overlap plus a
+    seeded pseudo-random draw, so the report shows realistic trigger rates
+    (including partial rates such as 2/3) without spending anything.
+    It is for trying the tool and its report format, not for judging a skill.
+    """
+    overlap = len(_tokens(description) & _tokens(query))
+    digest = hashlib.sha256(f"{seed}:{skill_name}:{query}:{run}".encode("utf-8")).hexdigest()
+    draw = int(digest[:8], 16) % 100
+    if overlap >= 3:
+        return draw < 88
+    if overlap == 2:
+        return draw < 70
+    if overlap == 1:
+        return draw < 25
+    return False
+
+
+def _claude_like_output(skill_name: str, triggered: bool) -> str:
+    """A minimal Claude Code style JSON document for the demo agent."""
+    if triggered:
+        content = [
+            {"type": "text", "text": "I'll use the skill for this."},
+            {"type": "tool_use", "id": "toolu_demo", "name": "Skill",
+             "input": {"skill": skill_name}},
+        ]
+    else:
+        content = [{"type": "text", "text": "Answering directly."}]
+    return json.dumps({"type": "result", "messages": [{"role": "assistant", "content": content}]})
+
+
+def run_once(argv: Sequence[str], cwd: Optional[str], timeout: float) -> Tuple[int, str, str]:
+    try:
+        proc = subprocess.run(
+            list(argv),
+            cwd=cwd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired:
+        return 124, "", f"timed out after {timeout:g}s"
+    except FileNotFoundError as exc:
+        raise RunnerError(f"Agent command not found: {argv[0]} ({exc})") from exc
+    except OSError as exc:
+        raise RunnerError(f"Could not run the agent command: {exc}") from exc
+    return proc.returncode, proc.stdout or "", proc.stderr or ""
+
+
+def evaluate(
+    skill: Dict[str, str],
+    queries: List[Dict[str, Any]],
+    agent: str,
+    template: Optional[str],
+    regex: Optional[str],
+    runs: int,
+    threshold: float,
+    timeout: float,
+    cwd: Optional[str],
+    seed: int,
+) -> Dict[str, Any]:
+    skill_name = skill["name"]
+    use_claude_detect = agent == "claude" and not regex
+    results: List[Dict[str, Any]] = []
+    parse_errors = 0
+    timeouts = 0
+
+    for entry in queries:
+        triggers = 0
+        notes: List[str] = []
+        for run in range(1, runs + 1):
+            if agent == "demo":
+                hit = detect_demo(entry["query"], skill["description"], skill_name, run, seed)
+                triggers += 1 if hit else 0
+                continue
+            argv = build_command(template or CLAUDE_TEMPLATE, entry["query"])
+            code, out, err = run_once(argv, cwd, timeout)
+            if code == 124:
+                timeouts += 1
+                notes.append(err)
+                continue
+            if code != 0 and not out.strip():
+                notes.append(f"exit {code}: {(err.strip().splitlines() or ['no output'])[0][:120]}")
+                continue
+            if regex:
+                hit = detect_regex(out, regex)
+            else:
+                detected = detect_claude_trigger(out, skill_name) if use_claude_detect else None
+                if detected is None:
+                    parse_errors += 1
+                    notes.append("output was not Claude JSON; run with --regex to match text instead")
+                    hit = False
+                else:
+                    hit = detected
+            triggers += 1 if hit else 0
+
+        rate = triggers / runs if runs else 0.0
+        if entry["should_trigger"]:
+            passed = rate >= threshold
+        else:
+            passed = rate < threshold
+        row: Dict[str, Any] = {
+            "query": entry["query"],
+            "should_trigger": entry["should_trigger"],
+            "triggers": triggers,
+            "runs": runs,
+            "trigger_rate": round(rate, 4),
+            "passed": passed,
+        }
+        if "split" in entry:
+            row["split"] = entry["split"]
+        if notes:
+            row["notes"] = sorted(set(notes))
+        results.append(row)
+
+    total = len(results)
+    passed = sum(1 for r in results if r["passed"])
+    false_negatives = [r["query"] for r in results if r["should_trigger"] and not r["passed"]]
+    false_positives = [r["query"] for r in results if (not r["should_trigger"]) and not r["passed"]]
+    report: Dict[str, Any] = {
+        "tool": "skilltrigger",
+        "version": __version__,
+        "skill": {"name": skill_name, "dir": skill["dir"],
+                  "description_chars": len(skill["description"])},
+        "agent": agent,
+        "runs": runs,
+        "threshold": threshold,
+        "queries": results,
+        "summary": {
+            "total": total,
+            "passed": passed,
+            "failed": total - passed,
+            "pass_rate": round(passed / total, 4) if total else 0.0,
+            "false_negatives": len(false_negatives),
+            "false_positives": len(false_positives),
+            "false_negative_queries": false_negatives,
+            "false_positive_queries": false_positives,
+            "parse_errors": parse_errors,
+            "timeouts": timeouts,
+        },
+    }
+    return report
+
+
+def _short(text: str, width: int) -> str:
+    flat = " ".join(text.split())
+    return flat if len(flat) <= width else flat[: width - 1] + "…"
+
+
+def render_table(report: Dict[str, Any]) -> str:
+    skill = report["skill"]
+    lines: List[str] = []
+    lines.append(f"Skill: {skill['name']}   Queries: {len(report['queries'])}   "
+                 f"Runs each: {report['runs']}   Threshold: {report['threshold']:.2f}")
+    lines.append(f"Agent: {report['agent']}")
+    if report["agent"] == "demo":
+        lines.append("Note: demo agent is a local stand-in. No model was called; "
+                     "treat these numbers as a format preview only.")
+    lines.append("")
+    header = f"{'#':>2}  {'Expect':<6}  {'Rate':<5}  {'Result':<4}  Query"
+    lines.append(header)
+    lines.append("-" * max(len(header) + 30, 72))
+    for i, row in enumerate(report["queries"], start=1):
+        expect = "yes" if row["should_trigger"] else "no"
+        rate = f"{row['triggers']}/{row['runs']}"
+        result = "PASS" if row["passed"] else "FAIL"
+        lines.append(f"{i:>2}  {expect:<6}  {rate:<5}  {result:<4}  {_short(row['query'], 62)}")
+        for note in row.get("notes", []):
+            lines.append(f"    {'':<29}  ! {_short(note, 70)}")
+    s = report["summary"]
+    lines.append("")
+    lines.append(f"Passed {s['passed']}/{s['total']} ({s['pass_rate'] * 100:.0f}%) · "
+                 f"false negatives {s['false_negatives']} · false positives {s['false_positives']}")
+    if s["false_negative_queries"]:
+        lines.append("  Should have triggered but did not:")
+        for q in s["false_negative_queries"]:
+            lines.append(f"    - {_short(q, 90)}")
+    if s["false_positive_queries"]:
+        lines.append("  Triggered but should not have:")
+        for q in s["false_positive_queries"]:
+            lines.append(f"    - {_short(q, 90)}")
+    if s["false_negatives"]:
+        lines.append("Hint: a miss usually means the description is too narrow — add the user's "
+                     "goal and the words they would use (\"even if they don't say ...\").")
+    if s["false_positives"]:
+        lines.append("Hint: an unwanted trigger usually means the description is too broad — "
+                     "state what the skill does not do and where it stops.")
+    if s["parse_errors"]:
+        lines.append("Hint: some runs printed something other than Claude JSON. For another "
+                     "agent, pass --regex to match its output text.")
+    return "\n".join(lines) + "\n"
+
+
+def make_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="skilltrigger",
+        description="Measure whether an Agent Skill actually triggers, per labelled query.",
+    )
+    p.add_argument("skill_dir", nargs="?", default=".",
+                   help="Skill directory containing SKILL.md (default: current directory).")
+    p.add_argument("-q", "--queries", default=None,
+                   help="Eval queries JSON (default: <skill_dir>/eval_queries.json).")
+    p.add_argument("--agent", choices=("claude", "demo"), default="claude",
+                   help="Agent preset: claude (run the Claude Code CLI) or demo "
+                        "(offline stand-in that calls no model). Default: claude.")
+    p.add_argument("--cmd", dest="template", default=None,
+                   help="Command template for another agent; {query} is the prompt. "
+                        "Example: --cmd 'my-agent run {query}'")
+    p.add_argument("--regex", default=None,
+                   help="Decide a trigger by matching this regular expression against the "
+                        "agent's stdout instead of the Claude JSON check.")
+    p.add_argument("--runs", type=int, default=DEFAULT_RUNS,
+                   help=f"Runs per query (default: {DEFAULT_RUNS}).")
+    p.add_argument("--threshold", type=float, default=DEFAULT_THRESHOLD,
+                   help=f"Trigger-rate threshold (default: {DEFAULT_THRESHOLD}).")
+    p.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT,
+                   help=f"Seconds per run (default: {DEFAULT_TIMEOUT:g}).")
+    p.add_argument("--cwd", default=None,
+                   help="Working directory for the agent command (default: current directory).")
+    p.add_argument("--split", choices=("all", "train", "validation"), default="all",
+                   help="Only run queries tagged with this split in the query file.")
+    p.add_argument("--seed", type=int, default=7,
+                   help="Seed for the demo agent's deterministic draw (default: 7).")
+    p.add_argument("--fail-under", type=float, default=1.0,
+                   help="Exit 1 when the pass fraction is below this (default: 1.0, all pass).")
+    p.add_argument("--json", action="store_true", help="Print the report as JSON.")
+    p.add_argument("--dry-run", action="store_true",
+                   help="Print the commands that would run, without running them.")
+    p.add_argument("--version", action="version", version=f"skilltrigger {__version__}")
+    return p
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    args = make_parser().parse_args(argv)
+    try:
+        skill = load_skill(Path(args.skill_dir))
+        query_path = Path(args.queries) if args.queries else Path(args.skill_dir) / "eval_queries.json"
+        queries = load_queries(query_path)
+    except (SkillError, QueryError) as exc:
+        print(f"skilltrigger: {exc}", file=sys.stderr)
+        return 2
+
+    if args.split != "all":
+        tagged = [q for q in queries if q.get("split") == args.split]
+        if not tagged:
+            print(f"skilltrigger: no queries tagged split={args.split!r} in {query_path}. "
+                  "Add \"split\": \"train\" or \"validation\" to the entries.", file=sys.stderr)
+            return 2
+        queries = tagged
+
+    if args.runs < 1:
+        print("skilltrigger: --runs must be 1 or more.", file=sys.stderr)
+        return 2
+    if not (0.0 < args.threshold <= 1.0):
+        print("skilltrigger: --threshold must be above 0 and at most 1.", file=sys.stderr)
+        return 2
+    if not (0.0 <= args.fail_under <= 1.0):
+        print("skilltrigger: --fail-under must be between 0 and 1.", file=sys.stderr)
+        return 2
+
+    if args.dry_run:
+        if args.agent == "demo":
+            print(f"[dry-run] demo agent (offline, no model call) · skill={skill['name']} · "
+                  f"{len(queries)} queries × {args.runs} runs")
+            return 0
+        template = args.template or CLAUDE_TEMPLATE
+        for q in queries:
+            print(shlex.join(build_command(template, q["query"])))
+        detect = f"regex: {args.regex}" if args.regex else "Claude JSON tool_use Skill check"
+        print(f"[dry-run] skill={skill['name']} · {len(queries)} queries × {args.runs} runs · "
+              f"detection: {detect}")
+        return 0
+
+    if args.agent == "demo" and (args.template or args.regex):
+        print("skilltrigger: --cmd and --regex are for a real agent; leave them off with --agent demo.",
+              file=sys.stderr)
+        return 2
+
+    try:
+        report = evaluate(
+            skill=skill,
+            queries=queries,
+            agent=args.agent,
+            template=args.template,
+            regex=args.regex,
+            runs=args.runs,
+            threshold=args.threshold,
+            timeout=args.timeout,
+            cwd=args.cwd,
+            seed=args.seed,
+        )
+    except RunnerError as exc:
+        print(f"skilltrigger: {exc}", file=sys.stderr)
+        return 2
+
+    report["split"] = args.split
+
+    if args.json:
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+    else:
+        sys.stdout.write(render_table(report))
+
+    s = report["summary"]
+    if s["total"] == 0 or s["pass_rate"] < args.fail_under:
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
