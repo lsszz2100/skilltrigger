@@ -7,7 +7,7 @@
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-3776AB)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-15803D)](../LICENSE)
 [![Dependencies: none](https://img.shields.io/badge/dependencies-none-555555)](../skilltrigger.py)
-[![Tests: 38](https://img.shields.io/badge/tests-38%20passing-15803D)](../tests/test_skilltrigger.py)
+[![Tests: 52](https://img.shields.io/badge/tests-52%20passing-15803D)](../tests/test_skilltrigger.py)
 
 [English](../README.md) · [한국어](README.ko.md) · [日本語](README.ja.md) · [简体中文](README.zh.md)
 
@@ -106,12 +106,32 @@ skilltrigger my-skill --dry-run                  # 실행할 명령만 출력
 | `--cwd DIR` | 현재 폴더 | 에이전트 명령의 작업 폴더 |
 | `--split all\|train\|validation` | `all` | 해당 split 태그 질의만 실행 |
 | `--fail-under X` | `1.0` | 통과 비율이 X 미만이면 종료 코드 1 |
+| `--save FILE` | — | 결과를 JSON으로 저장 (`--dry-run` 제외) |
+| `--compare FILE` | — | 이전 보고서와 비교 (최대 5 MB) |
+| `--fail-on-regression` | 꺼짐 | `--compare` 사용 시 질의 하나라도 악화되면 종료 코드 1 |
 | `--json` | 꺼짐 | JSON 보고서 출력 |
 | `--dry-run` | 꺼짐 | 실행할 명령만 출력 |
 | `--seed N` | `7` | demo 에이전트의 결정적 추첨 씨앗 |
 
 **종료 코드:** `0` 모두 통과(또는 통과 비율 ≥ `--fail-under`), `1` 미달, `2` 스킬·질의 파일·옵션·명령을
 쓸 수 없음.
+
+## 이전 실행과 비교하기
+
+스킬을 수정하기 전에 기준 보고서를 저장하고 수정 후 다시 평가하세요. 아래 예시는 오프라인 데모를 같은 조건으로 두 번 실행한 결과입니다.
+
+```bash
+skilltrigger examples/weekly-report --agent demo --save baseline.json
+skilltrigger examples/weekly-report --agent demo --compare baseline.json --fail-on-regression
+```
+
+```text
+Baseline: baseline.json
+Baseline demo: yes
+Pass rate: 100.00% → 100.00% (+0.00 pp)
+New: 0 · Removed: 0
+No change since baseline.
+```
 
 ## 끼워 쓰는 루프
 
@@ -145,7 +165,7 @@ examples/weekly-report/
   SKILL.md                           명세에 맞춘 예제 스킬
   eval_queries.json                  라벨 붙은 질의 12개 (켜짐 7 · 꺼짐 5)
   scripts/commit_digest.py           예제 스킬의 보조 스크립트
-tests/test_skilltrigger.py           단위·통합 테스트 38개
+tests/test_skilltrigger.py           단위·통합 테스트 52개
 docs/                                ko / ja / zh 문서와 활동 기록
 ```
 

@@ -333,6 +333,140 @@ class DemoAndTableTests(unittest.TestCase):
         self.assertIn("Passed 12/12", proc.stdout)
 
 
+class ComparisonTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / "previous.json"
+
+    def cli(self, *args):
+        return subprocess.run([sys.executable, str(ROOT / "skilltrigger.py"), str(EXAMPLE),
+                               "--agent", "demo", *args], capture_output=True, text=True)
+
+    def row(self, query, hits, expected=True):
+        return {"query": query, "triggers": hits, "runs": 3, "should_trigger": expected,
+                "passed": (hits >= 2) == expected}
+
+    def changes(self):
+        old = [self.row(q, n) for q, n in zip("abcd", [0, 3, 1, 2])]
+        new = [self.row(q, n) for q, n in zip("abce", [2, 0, 1, 3])]
+        return st.compare_reports({"queries": new}, {"queries": old})
+
+    def test_status_and_rates(self):
+        rows = self.changes()["queries"]
+        self.assertEqual([r["status"] for r in rows],
+                         ["improved", "regressed", "same", "new", "removed"])
+        self.assertEqual(rows[0]["delta"], 0.6667)
+        self.assertEqual(rows[1]["delta"], -1)
+        self.assertIsNone(rows[-1]["current_rate"])
+        self.assertFalse(rows[3]["flipped"])
+
+    def test_counts_and_fallback(self):
+        c = self.changes()
+        for key in ("improved", "regressed", "fixed", "broken", "new", "removed"):
+            self.assertEqual(c[key], 1)
+        self.assertEqual(c["regressed_queries"], ["b"])
+        self.assertEqual(c["baseline_pass_rate"], 0.5)
+        self.assertEqual(c["pass_rate_delta"], 0)
+
+    def test_duplicates_fifo(self):
+        old = {"queries": [self.row("x", n) for n in (3, 0, 1)]}
+        new = {"queries": [self.row("x", 2)] * 2}
+        rows = st.compare_reports(new, old)["queries"]
+        self.assertEqual([r["status"] for r in rows], ["regressed", "improved", "removed"])
+
+    def test_negative_expectation(self):
+        c = st.compare_reports({"queries": [self.row("x", 0, False)]},
+                               {"queries": [self.row("x", 1, False)]})
+        self.assertEqual((c["improved"], c["fixed"]), (1, 0))
+
+    def test_render_changes(self):
+        output = st.render_comparison(self.changes())
+        for part in ("Improved", "Regressed", "0/3 → 2/3 (FAIL→PASS)", "3/3 → 0/3 (PASS→FAIL)"):
+            self.assertIn(part, output)
+
+    def test_save_json(self):
+        p = self.cli("--save", self.path, "--json")
+        self.assertEqual(p.returncode, 0)
+        report = json.loads(p.stdout)
+        self.assertNotIn("comparison", report)
+        self.assertEqual(self.path.read_bytes(),
+                         (json.dumps(report, ensure_ascii=False, indent=2) + "\n").encode())
+
+    def test_dry_run_skips_files(self):
+        p = self.cli("--dry-run", "--save", self.path, "--compare", self.path,
+                     "--fail-on-regression")
+        self.assertEqual(p.returncode, 0)
+        self.assertFalse(self.path.exists())
+
+    def test_save_errors(self):
+        for path in (self.path / "missing", self.path.parent):
+            p = self.cli("--save", path)
+            self.assertEqual(p.returncode, 2)
+            self.assertIn("skilltrigger:", p.stderr)
+        self.assertFalse(self.path.exists())
+
+    def test_demo_round_trip(self):
+        saved = self.cli("--save", self.path)
+        self.assertEqual(saved.stdout, self.cli().stdout)
+        p = self.cli("--compare", self.path, "--fail-on-regression")
+        self.assertEqual(p.returncode, 0)
+        self.assertTrue(p.stdout.startswith(saved.stdout))
+        for part in ("previous.json", "Baseline demo: yes", "No change since baseline."):
+            self.assertIn(part, p.stdout)
+
+    def test_json_comparison(self):
+        self.cli("--save", self.path)
+        p = self.cli("--json", "--compare", self.path, "--save", self.path)
+        self.assertEqual(json.loads(p.stdout)["comparison"]["regressed"], 0)
+        self.assertEqual(json.loads(self.path.read_bytes()), json.loads(p.stdout))
+
+    def test_regression_exit(self):
+        query_file = self.path.with_name("queries.json")
+        row = self.row("xyz", 3)
+        query_file.write_text(json.dumps([row]))
+        self.path.write_text(json.dumps({"tool": "skilltrigger", "queries": [row]}))
+        self.assertEqual(self.cli("-q", query_file, "--fail-on-regression",
+                                  "--fail-under", "0").returncode, 0)
+        self.assertEqual(self.cli("-q", query_file, "--compare", self.path).returncode, 1)
+        args = ("--compare", self.path, "-q", query_file, "--fail-under", "0")
+        self.assertEqual(self.cli(*args).returncode, 0)
+        self.assertEqual(self.cli(*args, "--fail-on-regression").returncode, 1)
+
+    def test_invalid_baselines(self):
+        row = self.row("x", 1)
+        valid = json.dumps({"tool": "skilltrigger", "queries": [row]}).encode()
+        self.path.write_bytes(valid.ljust(st.MAX_BASELINE_BYTES))
+        self.assertEqual(self.cli("--compare", self.path).returncode, 0)
+        for raw in (b"{", b"[]", b'{"tool":"other","queries":[]}', b"\xff",
+                    b'{"tool":"skilltrigger","queries":{}}', b"[" * 2000,
+                    b'{"tool":"skilltrigger","queries":[]}', valid.ljust(st.MAX_BASELINE_BYTES + 1)):
+            self.path.write_bytes(raw)
+            self.assert_invalid()
+        for field, value in (("runs", 0), ("runs", True), ("query", 0), ("passed", 1),
+                             ("should_trigger", None), ("triggers", 4), ("triggers", 1.0)):
+            self.path.write_text(json.dumps({"tool": "skilltrigger", "queries": [
+                dict(row, **{field: value})]}))
+            self.assert_invalid()
+
+    def assert_invalid(self):
+        p = self.cli("--compare", self.path)
+        self.assertEqual(p.returncode, 2)
+        self.assertTrue(p.stderr.startswith("skilltrigger:"), p.stderr)
+        self.assertNotIn("Traceback", p.stderr)
+
+    def test_non_regular_baseline(self):
+        self.path.mkdir()
+        self.assert_invalid()
+
+    def test_bad_command(self):
+        for args in (("--cmd", "'"), ("--cmd", " ", "--dry-run")):
+            p = subprocess.run([sys.executable, str(ROOT / "skilltrigger.py"), str(EXAMPLE),
+                                *args], capture_output=True, text=True)
+            self.assertEqual(p.returncode, 2)
+            self.assertNotIn("Traceback", p.stderr)
+
+
 class ExampleScriptTests(unittest.TestCase):
     def test_commit_digest_help(self):
         proc = subprocess.run(

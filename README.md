@@ -7,7 +7,7 @@
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-3776AB)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-15803D)](LICENSE)
 [![Dependencies: none](https://img.shields.io/badge/dependencies-none-555555)](skilltrigger.py)
-[![Tests: 38](https://img.shields.io/badge/tests-38%20passing-15803D)](tests/test_skilltrigger.py)
+[![Tests: 52](https://img.shields.io/badge/tests-52%20passing-15803D)](tests/test_skilltrigger.py)
 
 [English](README.md) · [한국어](docs/README.ko.md) · [日本語](docs/README.ja.md) · [简体中文](docs/README.zh.md)
 
@@ -114,12 +114,32 @@ a `{query}` placeholder gets the query appended as its last argument.
 | `--cwd DIR` | current directory | Working directory for the agent command |
 | `--split all\|train\|validation` | `all` | Only run queries tagged with this split |
 | `--fail-under X` | `1.0` | Exit 1 when the pass fraction is below X |
+| `--save FILE` | — | Save the JSON report unless running with `--dry-run` |
+| `--compare FILE` | — | Compare with a saved report (up to 5 MB) |
+| `--fail-on-regression` | off | With `--compare`, exit 1 if any query regresses |
 | `--json` | off | Machine-readable report |
 | `--dry-run` | off | Print the commands that would run |
 | `--seed N` | `7` | Seed for the demo agent's deterministic draw |
 
 **Exit codes:** `0` every query passed (or pass fraction ≥ `--fail-under`), `1` below that, `2` a
 skill, query file, option or command could not be used.
+
+## Compare two runs
+
+Save a baseline before editing the skill. Repeat the evaluation after your edit. The offline demo below shows two identical runs.
+
+```bash
+skilltrigger examples/weekly-report --agent demo --save baseline.json
+skilltrigger examples/weekly-report --agent demo --compare baseline.json --fail-on-regression
+```
+
+```text
+Baseline: baseline.json
+Baseline demo: yes
+Pass rate: 100.00% → 100.00% (+0.00 pp)
+New: 0 · Removed: 0
+No change since baseline.
+```
 
 ## The loop it fits in
 
@@ -155,7 +175,7 @@ examples/weekly-report/
   SKILL.md                           a spec-shaped example skill
   eval_queries.json                  12 labelled queries (7 should, 5 should not)
   scripts/commit_digest.py           the skill's bundled helper script
-tests/test_skilltrigger.py           38 unit and end-to-end tests
+tests/test_skilltrigger.py           52 unit and end-to-end tests
 docs/                                README and activity in ko / ja / zh
 ```
 

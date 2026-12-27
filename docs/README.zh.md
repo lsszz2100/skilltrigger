@@ -7,7 +7,7 @@
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-3776AB)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-15803D)](../LICENSE)
 [![Dependencies: none](https://img.shields.io/badge/dependencies-none-555555)](../skilltrigger.py)
-[![Tests: 38](https://img.shields.io/badge/tests-38%20passing-15803D)](../tests/test_skilltrigger.py)
+[![Tests: 52](https://img.shields.io/badge/tests-52%20passing-15803D)](../tests/test_skilltrigger.py)
 
 [English](../README.md) · [한국어](README.ko.md) · [日本語](README.ja.md) · [简体中文](README.zh.md)
 
@@ -95,12 +95,32 @@ skilltrigger my-skill --dry-run                  # 只打印将要执行的命�
 | `--cwd DIR` | 当前目录 | 智能体命令的工作目录 |
 | `--split all\|train\|validation` | `all` | 只运行带该 split 标签的查询 |
 | `--fail-under X` | `1.0` | 通过率低于 X 时以代码 1 退出 |
+| `--save FILE` | — | 保存 JSON 报告（`--dry-run` 时不保存） |
+| `--compare FILE` | — | 与已保存的报告比较（最大 5 MB） |
+| `--fail-on-regression` | 关 | 配合 `--compare` 使用，任一查询表现退步时以代码 1 退出 |
 | `--json` | 关 | 输出 JSON 报告 |
 | `--dry-run` | 关 | 只打印要执行的命令 |
 | `--seed N` | `7` | demo 智能体的确定性抽取种子 |
 
 **退出码：** `0` 全部通过（或通过率 ≥ `--fail-under`），`1` 未达标，`2` 技能、查询文件、选项或命令
 无法使用。
+
+## 比较两次运行结果
+
+修改技能前先保存基准报告，修改后再运行评估。下面的示例在相同条件下运行了两次离线演示。
+
+```bash
+skilltrigger examples/weekly-report --agent demo --save baseline.json
+skilltrigger examples/weekly-report --agent demo --compare baseline.json --fail-on-regression
+```
+
+```text
+Baseline: baseline.json
+Baseline demo: yes
+Pass rate: 100.00% → 100.00% (+0.00 pp)
+New: 0 · Removed: 0
+No change since baseline.
+```
 
 ## 它所在的循环
 

@@ -1,5 +1,19 @@
 # Release history
 
+## 2026-12-27 — v0.2.0
+
+### Added
+
+- Save a UTF-8 JSON report with `--save FILE` and compare runs with `--compare FILE`.
+  Duplicate queries match in order. The table and JSON report show changes in trigger
+  rates and pass results, including new and removed queries.
+- Use `--fail-on-regression` with a baseline to exit 1 on any regression, even when
+  the overall pass rate meets `--fail-under`.
+
+### Fixed
+
+- Invalid command quoting and empty dry-run commands now exit 2 without a traceback.
+
 ## 2026-12-23 — v0.1.0
 
 - First public release: run labelled eval queries through Claude Code (`claude -p --output-format json`),

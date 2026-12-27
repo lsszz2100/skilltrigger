@@ -22,10 +22,11 @@ import re
 import shlex
 import subprocess
 import sys
+from collections import Counter, defaultdict, deque
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 DEFAULT_RUNS = 3
 DEFAULT_THRESHOLD = 0.5
@@ -178,7 +179,10 @@ def build_command(template: str, query: str) -> List[str]:
     and shell characters in the query never reach a shell. If the template has
     no placeholder the query is appended as the last argument.
     """
-    argv = shlex.split(template)
+    try:
+        argv = shlex.split(template)
+    except ValueError as exc:
+        raise RunnerError("Invalid quoting in --cmd.") from exc
     if not argv:
         raise RunnerError("Agent command template is empty.")
     replaced = False
@@ -433,6 +437,142 @@ def render_table(report: Dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
+MAX_BASELINE_BYTES = 5 * 1024 * 1024
+
+
+def _pass_rate(report: Dict[str, Any]) -> float:
+    if "summary" in report:
+        summary = report["summary"]
+        rate = summary.get("pass_rate") if isinstance(summary, dict) else None
+        if type(rate) not in (int, float) or not 0 <= rate <= 1:
+            raise RunnerError("Invalid report summary.pass_rate.")
+        return rate
+    rows = report["queries"]
+    if not rows:
+        raise RunnerError("Cannot calculate pass rate without queries.")
+    return round(sum(row["passed"] for row in rows) / len(rows), 4)
+
+
+def _validate_baseline(data: Any) -> None:
+    if not isinstance(data, dict) or data.get("tool") != "skilltrigger":
+        raise RunnerError("Expected a skilltrigger baseline report.")
+    rows = data.get("queries")
+    if not isinstance(rows, list) or not rows:
+        raise RunnerError("Baseline needs a non-empty queries array.")
+    for i, row in enumerate(rows, 1):
+        if (not isinstance(row, dict) or not isinstance(row.get("query"), str)
+                or type(row.get("runs")) is not int or type(row.get("triggers")) is not int
+                or row["runs"] <= 0 or not 0 <= row["triggers"] <= row["runs"]
+                or type(row.get("should_trigger")) is not bool
+                or type(row.get("passed")) is not bool):
+            raise RunnerError(f"Invalid baseline query #{i}.")
+        row["query"].encode("utf-8")
+    _pass_rate(data)
+
+
+def _parse_integer(value: str) -> int:
+    # Bound conversion cost on Python versions without an integer digit limit.
+    if len(value) > 4300:
+        raise ValueError("Oversized JSON integer")
+    return int(value)
+
+
+def _reject_constant(value: str) -> None:
+    raise ValueError("Invalid JSON number")
+
+
+def load_baseline(path: Path) -> Dict[str, Any]:
+    try:
+        if not path.is_file():
+            raise RunnerError("--compare requires a regular file.")
+        with path.open("rb") as stream:
+            raw = stream.read(MAX_BASELINE_BYTES + 1)
+        if len(raw) > MAX_BASELINE_BYTES:
+            raise RunnerError("Baseline exceeds 5 MB.")
+        data = json.loads(raw.decode("utf-8"), parse_constant=_reject_constant,
+                          parse_int=_parse_integer)
+        _validate_baseline(data)
+        return data
+    except OSError as exc:
+        raise RunnerError(f"Cannot read baseline: {exc.strerror}.") from exc
+    except (ValueError, RecursionError) as exc:
+        raise RunnerError("Invalid UTF-8 JSON baseline.") from exc
+
+
+def _compare_query(old: Optional[Dict[str, Any]], new: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    def rate(row):
+        return row["triggers"] / row["runs"] if row and row["runs"] else None
+
+    before, after = rate(old), rate(new)
+    flipped = bool(old and new and old["passed"] != new["passed"])
+    delta = None
+    if not old or not new:
+        status = "new" if new else "removed"
+    elif before is None or after is None:
+        raise RunnerError("Cannot compare a query with zero runs.")
+    else:
+        delta = round(after - before, 4)
+        if flipped:
+            status = "improved" if new["passed"] else "regressed"
+        elif before == after:
+            status = "same"
+        else:
+            better = (after > before) == new["should_trigger"]
+            status = "improved" if better else "regressed"
+    return {"query": (new or old)["query"], "baseline_rate": before, "current_rate": after,
+            "delta": delta, "status": status, "flipped": flipped,
+            "baseline_count": f"{old['triggers']}/{old['runs']}" if old else None,
+            "current_count": f"{new['triggers']}/{new['runs']}" if new else None}
+
+
+def compare_reports(current: Dict[str, Any], baseline: Dict[str, Any]) -> Dict[str, Any]:
+    remaining = dict(enumerate(baseline["queries"]))
+    indices = defaultdict(deque)
+    for index, row in remaining.items():
+        indices[row["query"]].append(index)
+    changes = []
+    for row in current["queries"]:
+        queue = indices[row["query"]]
+        old = remaining.pop(queue.popleft()) if queue else None
+        changes.append(_compare_query(old, row))
+    changes.extend(_compare_query(row, None) for row in remaining.values())
+
+    before, after = _pass_rate(baseline), _pass_rate(current)
+    counts = Counter(row["status"] for row in changes)
+    flips = Counter(row["status"] for row in changes if row["flipped"])
+    return {
+        "baseline_demo": baseline.get("agent") == "demo",
+        "baseline_pass_rate": before, "current_pass_rate": after,
+        "pass_rate_delta": round(after - before, 4),
+        "improved": counts["improved"], "regressed": counts["regressed"],
+        "fixed": flips["improved"], "broken": flips["regressed"],
+        "new": counts["new"], "removed": counts["removed"],
+        "regressed_queries": [r["query"] for r in changes if r["status"] == "regressed"],
+        "queries": changes,
+    }
+
+
+def render_comparison(comparison: Dict[str, Any]) -> str:
+    c = comparison
+    lines = [f"\nBaseline: {_short(c.get('baseline_file', 'previous report'), 90)}",
+             f"Baseline demo: {'yes' if c['baseline_demo'] else 'no'}",
+             f"Pass rate: {c['baseline_pass_rate']:.2%} → {c['current_pass_rate']:.2%} "
+             f"({c['pass_rate_delta'] * 100:+.2f} pp)",
+             f"New: {c['new']} · Removed: {c['removed']}"]
+    for status, flip in (("improved", "FAIL→PASS"), ("regressed", "PASS→FAIL")):
+        if c[status]:
+            lines.append(f"{status.title()} ({c[status]}):")
+            for row in c["queries"]:
+                if row["status"] == status:
+                    suffix = f" ({flip})" if row["flipped"] else ""
+                    lines.append(f"  {_short(row['query'], 70)}: "
+                                 f"{row['baseline_count']} → {row['current_count']}{suffix}")
+    if not any(c[key] for key in ("improved", "regressed", "new", "removed", "pass_rate_delta")):
+        lines.append("No change since baseline.")
+    # Keep terminal escape sequences from untrusted filenames out of the table.
+    return re.sub(r"[\x00-\x09\x0b-\x1f\x7f-\x9f]", "", "\n".join(lines)) + "\n"
+
+
 def make_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="skilltrigger",
@@ -465,6 +605,10 @@ def make_parser() -> argparse.ArgumentParser:
                    help="Seed for the demo agent's deterministic draw (default: 7).")
     p.add_argument("--fail-under", type=float, default=1.0,
                    help="Exit 1 when the pass fraction is below this (default: 1.0, all pass).")
+    p.add_argument("--save", metavar="FILE", help="Save the JSON report.")
+    p.add_argument("--compare", metavar="FILE", help="Compare with a previous JSON report.")
+    p.add_argument("--fail-on-regression", action="store_true",
+                   help="Exit 1 if any compared query regresses.")
     p.add_argument("--json", action="store_true", help="Print the report as JSON.")
     p.add_argument("--dry-run", action="store_true",
                    help="Print the commands that would run, without running them.")
@@ -506,8 +650,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                   f"{len(queries)} queries × {args.runs} runs")
             return 0
         template = args.template or CLAUDE_TEMPLATE
-        for q in queries:
-            print(shlex.join(build_command(template, q["query"])))
+        try:
+            for q in queries:
+                print(shlex.join(build_command(template, q["query"])))
+        except RunnerError as exc:
+            print(f"skilltrigger: {exc}", file=sys.stderr)
+            return 2
         detect = f"regex: {args.regex}" if args.regex else "Claude JSON tool_use Skill check"
         print(f"[dry-run] skill={skill['name']} · {len(queries)} queries × {args.runs} runs · "
               f"detection: {detect}")
@@ -519,6 +667,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 2
 
     try:
+        baseline = load_baseline(Path(args.compare)) if args.compare is not None else None
         report = evaluate(
             skill=skill,
             queries=queries,
@@ -537,11 +686,27 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     report["split"] = args.split
 
+    if baseline is not None:
+        report["comparison"] = compare_reports(report, baseline)
+        report["comparison"]["baseline_file"] = Path(args.compare).name
+
+    if args.json or args.save is not None:
+        payload = json.dumps(report, ensure_ascii=False, indent=2) + "\n"
+        if args.save is not None:
+            try:
+                Path(args.save).write_text(payload, encoding="utf-8")
+            except OSError as exc:
+                print(f"skilltrigger: cannot save report: {exc.strerror}", file=sys.stderr)
+                return 2
     if args.json:
-        print(json.dumps(report, ensure_ascii=False, indent=2))
+        sys.stdout.write(payload)
     else:
         sys.stdout.write(render_table(report))
+        if baseline is not None:
+            sys.stdout.write(render_comparison(report["comparison"]))
 
+    if args.fail_on_regression and baseline is not None and report["comparison"]["regressed"]:
+        return 1
     s = report["summary"]
     if s["total"] == 0 or s["pass_rate"] < args.fail_under:
         return 1

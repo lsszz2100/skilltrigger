@@ -7,7 +7,7 @@
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-3776AB)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-15803D)](../LICENSE)
 [![Dependencies: none](https://img.shields.io/badge/dependencies-none-555555)](../skilltrigger.py)
-[![Tests: 38](https://img.shields.io/badge/tests-38%20passing-15803D)](../tests/test_skilltrigger.py)
+[![Tests: 52](https://img.shields.io/badge/tests-52%20passing-15803D)](../tests/test_skilltrigger.py)
 
 [English](../README.md) · [한국어](README.ko.md) · [日本語](README.ja.md) · [简体中文](README.zh.md)
 
@@ -104,12 +104,32 @@ skilltrigger my-skill --dry-run                  # 実行するコマンドだ�
 | `--cwd DIR` | 現在のフォルダ | エージェント命令の作業フォルダ |
 | `--split all\|train\|validation` | `all` | その split のクエリだけ実行 |
 | `--fail-under X` | `1.0` | 合格率が X 未満なら終了コード 1 |
+| `--save FILE` | — | 結果を JSON で保存（`--dry-run` 時を除く） |
+| `--compare FILE` | — | 保存済みのレポートと比較（最大 5 MB） |
+| `--fail-on-regression` | オフ | `--compare` でクエリが 1 件でも悪化したら終了コード 1 |
 | `--json` | オフ | JSON レポート |
 | `--dry-run` | オフ | 実行するコマンドだけ表示 |
 | `--seed N` | `7` | demo エージェントの決定論的な抽選シード |
 
 **終了コード:** `0` 全件合格（または合格率 ≥ `--fail-under`）、`1` 不足、`2` スキル・クエリ・オプション・
 コマンドが使えない。
+
+## 前回の結果と比較する
+
+スキルを変更する前に基準となるレポートを保存し、変更後に再評価します。以下はオフラインデモを同じ条件で 2 回実行した例です。
+
+```bash
+skilltrigger examples/weekly-report --agent demo --save baseline.json
+skilltrigger examples/weekly-report --agent demo --compare baseline.json --fail-on-regression
+```
+
+```text
+Baseline: baseline.json
+Baseline demo: yes
+Pass rate: 100.00% → 100.00% (+0.00 pp)
+New: 0 · Removed: 0
+No change since baseline.
+```
 
 ## 組み込むループ
 
