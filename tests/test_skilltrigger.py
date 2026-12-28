@@ -467,6 +467,113 @@ class ComparisonTests(unittest.TestCase):
             self.assertNotIn("Traceback", p.stderr)
 
 
+class ParallelJobsTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        base = Path(self.tmp.name)
+        self.skill = write_skill(base)
+        self.agent = base / "fake_agent.py"
+        self.agent.write_text(FAKE_AGENT, encoding="utf-8")
+        self.queries = base / "q.json"
+        rows = [
+            {"query": "make a chart from my spreadsheet", "should_trigger": True},
+            {"query": "trigger the analysis", "should_trigger": True},
+            {"query": "write a fibonacci function", "should_trigger": False},
+            {"query": "fix the css layout", "should_trigger": False},
+        ]
+        self.queries.write_text(json.dumps(rows), encoding="utf-8")
+        self.cmd = f"{sys.executable} {self.agent} {{query}} csv-analysis"
+
+    def run_cli(self, *extra):
+        return subprocess.run(
+            [sys.executable, str(ROOT / "skilltrigger.py"), str(self.skill), "-q", str(self.queries),
+             "--cmd", self.cmd, "--runs", "2", "--json", *extra],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+    def test_jobs_keeps_order_and_results(self):
+        one = self.run_cli("--jobs", "1")
+        four = self.run_cli("--jobs", "4")
+        self.assertEqual(four.returncode, one.returncode)
+        self.assertEqual(four.returncode, 0, four.stderr)
+        a, b = json.loads(one.stdout), json.loads(four.stdout)
+        self.assertEqual(a.pop("jobs"), 1)
+        self.assertEqual(b.pop("jobs"), 4)
+        self.assertEqual(a, b)
+
+    def test_jobs_zero_exits_2(self):
+        proc = self.run_cli("--jobs", "0")
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("--jobs must be 1 or more", proc.stderr)
+
+    def test_jobs_dry_run_mentions_jobs(self):
+        proc = subprocess.run(
+            [sys.executable, str(ROOT / "skilltrigger.py"), str(EXAMPLE), "--dry-run", "--jobs", "3"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.assertEqual(proc.returncode, 0)
+        self.assertIn("jobs: 3", proc.stdout)
+        self.assertIn("12 queries × 3 runs", proc.stdout)
+
+    def test_jobs_table_header(self):
+        proc = subprocess.run(
+            [sys.executable, str(ROOT / "skilltrigger.py"), str(EXAMPLE), "--agent", "demo",
+             "--jobs", "3"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.assertIn("Jobs: 3", proc.stdout)
+
+    def test_jobs_demo_result_is_unchanged(self):
+        base = [sys.executable, str(ROOT / "skilltrigger.py"), str(EXAMPLE), "--agent", "demo", "--json"]
+        one = json.loads(subprocess.run(base, capture_output=True, text=True).stdout)
+        four = json.loads(subprocess.run(base + ["--jobs", "4"], capture_output=True, text=True).stdout)
+        self.assertEqual(one.pop("jobs"), 1)
+        self.assertEqual(four.pop("jobs"), 4)
+        self.assertEqual(one, four)
+
+    def test_queries_run_concurrently(self):
+        import threading
+        barrier = threading.Barrier(4, timeout=10)
+        real_run_once = st.run_once
+
+        def fake_run_once(argv, cwd, timeout):
+            barrier.wait()
+            return 0, st._claude_like_output("csv-analysis", True), ""
+
+        st.run_once = fake_run_once
+        try:
+            report = st.evaluate(
+                skill={"name": "csv-analysis", "description": "csv analysis", "dir": "."},
+                queries=[{"query": f"query {i}", "should_trigger": True} for i in range(4)],
+                agent="claude", template=None, regex=None, runs=1, threshold=0.5,
+                timeout=1, cwd=None, seed=7, jobs=4)
+        finally:
+            st.run_once = real_run_once
+        self.assertEqual(report["jobs"], 4)
+        self.assertEqual([row["query"] for row in report["queries"]],
+                         [f"query {i}" for i in range(4)])
+        self.assertEqual(report["summary"]["passed"], 4)
+        self.assertEqual(report["summary"]["parse_errors"], 0)
+
+    def test_jobs_one_runs_sequentially(self):
+        calls = []
+        real_run_once = st.run_once
+
+        def fake_run_once(argv, cwd, timeout):
+            calls.append(argv)
+            return 0, st._claude_like_output("csv-analysis", True), ""
+
+        st.run_once = fake_run_once
+        try:
+            report = st.evaluate(
+                skill={"name": "csv-analysis", "description": "csv analysis", "dir": "."},
+                queries=[{"query": "a", "should_trigger": True}, {"query": "b", "should_trigger": True}],
+                agent="claude", template=None, regex=None, runs=1, threshold=0.5,
+                timeout=1, cwd=None, seed=7, jobs=1)
+        finally:
+            st.run_once = real_run_once
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(report["jobs"], 1)
+
+
 class ExampleScriptTests(unittest.TestCase):
     def test_commit_digest_help(self):
         proc = subprocess.run(

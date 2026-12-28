@@ -7,7 +7,7 @@
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-3776AB)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-15803D)](LICENSE)
 [![Dependencies: none](https://img.shields.io/badge/dependencies-none-555555)](skilltrigger.py)
-[![Tests: 52](https://img.shields.io/badge/tests-52%20passing-15803D)](tests/test_skilltrigger.py)
+[![Tests: 59](https://img.shields.io/badge/tests-59%20passing-15803D)](tests/test_skilltrigger.py)
 
 [English](README.md) · [한국어](docs/README.ko.md) · [日本語](docs/README.ja.md) · [简体中文](docs/README.zh.md)
 
@@ -64,6 +64,7 @@ With the real Claude Code CLI (your own usage applies):
 
 ```sh
 skilltrigger examples/weekly-report          # runs: claude -p "<query>" --output-format json
+skilltrigger examples/weekly-report --jobs 4    # run 4 queries at a time
 skilltrigger my-skill --json --fail-under 0.9   # CI-friendly report
 skilltrigger my-skill --dry-run                  # show the exact commands, run nothing
 ```
@@ -109,6 +110,7 @@ a `{query}` placeholder gets the query appended as its last argument.
 | `--cmd TEMPLATE` | — | Command template for another agent (`{query}` placeholder) |
 | `--regex PATTERN` | — | Detect a trigger by regex on stdout instead of the Claude JSON check |
 | `--runs N` | `3` | Runs per query (models are nondeterministic; 3 is a sensible start) |
+| `--jobs N` | `1` | Run up to N queries at once (optional; report order still follows the query file) |
 | `--threshold X` | `0.5` | A should-trigger query passes at rate ≥ X; a should-not-trigger query passes below X |
 | `--timeout SEC` | `180` | Time limit per run |
 | `--cwd DIR` | current directory | Working directory for the agent command |
@@ -123,6 +125,10 @@ a `{query}` placeholder gets the query appended as its last argument.
 
 **Exit codes:** `0` every query passed (or pass fraction ≥ `--fail-under`), `1` below that, `2` a
 skill, query file, option or command could not be used.
+
+**Parallel runs.** Queries are independent, and a real agent call can take a minute. `--jobs 4`
+runs four queries at a time while the report stays in query-file order; the runs of one query still
+go one after another. The offline demo agent ignores `--jobs` and draws in the same order either way.
 
 ## Compare two runs
 
@@ -175,7 +181,7 @@ examples/weekly-report/
   SKILL.md                           a spec-shaped example skill
   eval_queries.json                  12 labelled queries (7 should, 5 should not)
   scripts/commit_digest.py           the skill's bundled helper script
-tests/test_skilltrigger.py           52 unit and end-to-end tests
+tests/test_skilltrigger.py           59 unit and end-to-end tests
 docs/                                README and activity in ko / ja / zh
 ```
 

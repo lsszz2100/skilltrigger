@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "skilltrigger"
-version = "0.2.0"
+version = "0.3.0"
 description = "Measure whether an Agent Skill actually triggers, per labelled query."
 readme = "README.md"
 requires-python = ">=3.9"

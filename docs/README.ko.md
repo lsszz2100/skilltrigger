@@ -7,7 +7,7 @@
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-3776AB)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-15803D)](../LICENSE)
 [![Dependencies: none](https://img.shields.io/badge/dependencies-none-555555)](../skilltrigger.py)
-[![Tests: 52](https://img.shields.io/badge/tests-52%20passing-15803D)](../tests/test_skilltrigger.py)
+[![Tests: 59](https://img.shields.io/badge/tests-59%20passing-15803D)](../tests/test_skilltrigger.py)
 
 [English](../README.md) · [한국어](README.ko.md) · [日本語](README.ja.md) · [简体中文](README.zh.md)
 
@@ -58,6 +58,7 @@ Hint: an unwanted trigger usually means the description is too broad — state w
 
 ```sh
 skilltrigger examples/weekly-report              # claude -p "<질의>" --output-format json 실행
+skilltrigger examples/weekly-report --jobs 4      # 질의 4개를 동시에 실행
 skilltrigger my-skill --json --fail-under 0.9    # CI용 보고서
 skilltrigger my-skill --dry-run                  # 실행할 명령만 출력
 ```
@@ -101,6 +102,7 @@ skilltrigger my-skill --dry-run                  # 실행할 명령만 출력
 | `--cmd TEMPLATE` | — | 다른 에이전트 명령 템플릿 (`{query}` 자리) |
 | `--regex PATTERN` | — | Claude JSON 판정 대신 stdout 정규식 판정 |
 | `--runs N` | `3` | 질의당 실행 횟수(모델은 비결정적이라 3회가 출발점) |
+| `--jobs N` | `1` | 질의를 한 번에 최대 N개 실행(선택, 보고서 순서는 질의 파일 그대로) |
 | `--threshold X` | `0.5` | 켜져야 하는 질의는 ≥ X, 켜지면 안 되는 질의는 < X면 통과 |
 | `--timeout SEC` | `180` | 실행당 제한 시간 |
 | `--cwd DIR` | 현재 폴더 | 에이전트 명령의 작업 폴더 |
@@ -115,6 +117,10 @@ skilltrigger my-skill --dry-run                  # 실행할 명령만 출력
 
 **종료 코드:** `0` 모두 통과(또는 통과 비율 ≥ `--fail-under`), `1` 미달, `2` 스킬·질의 파일·옵션·명령을
 쓸 수 없음.
+
+**병렬 실행.** 질의는 서로 독립적이고 실제 에이전트 호출은 1분 이상 걸리기도 합니다. `--jobs 4`는
+질의 4개를 동시에 돌리면서 보고서 순서는 질의 파일 그대로 유지합니다. 질의 하나의 실행은 여전히
+차례대로 진행됩니다. 오프라인 demo 에이전트는 `--jobs`와 관계없이 늘 같은 순서로 추첨합니다.
 
 ## 이전 실행과 비교하기
 
@@ -165,7 +171,7 @@ examples/weekly-report/
   SKILL.md                           명세에 맞춘 예제 스킬
   eval_queries.json                  라벨 붙은 질의 12개 (켜짐 7 · 꺼짐 5)
   scripts/commit_digest.py           예제 스킬의 보조 스크립트
-tests/test_skilltrigger.py           단위·통합 테스트 52개
+tests/test_skilltrigger.py           단위·통합 테스트 59개
 docs/                                ko / ja / zh 문서와 활동 기록
 ```
 

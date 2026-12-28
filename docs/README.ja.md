@@ -7,7 +7,7 @@
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-3776AB)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-15803D)](../LICENSE)
 [![Dependencies: none](https://img.shields.io/badge/dependencies-none-555555)](../skilltrigger.py)
-[![Tests: 52](https://img.shields.io/badge/tests-52%20passing-15803D)](../tests/test_skilltrigger.py)
+[![Tests: 59](https://img.shields.io/badge/tests-59%20passing-15803D)](../tests/test_skilltrigger.py)
 
 [English](../README.md) · [한국어](README.ko.md) · [日本語](README.ja.md) · [简体中文](README.zh.md)
 
@@ -56,6 +56,7 @@ Passed 9/12 (75%) · false negatives 1 · false positives 2
 
 ```sh
 skilltrigger examples/weekly-report              # claude -p "<クエリ>" --output-format json を実行
+skilltrigger examples/weekly-report --jobs 4      # クエリ 4 件を同時に実行
 skilltrigger my-skill --json --fail-under 0.9    # CI 向けレポート
 skilltrigger my-skill --dry-run                  # 実行するコマンドだけ表示
 ```
@@ -99,6 +100,7 @@ skilltrigger my-skill --dry-run                  # 実行するコマンドだ�
 | `--cmd TEMPLATE` | — | 他エージェント用のコマンドテンプレート |
 | `--regex PATTERN` | — | Claude JSON 判定の代わりに stdout の正規表現で判定 |
 | `--runs N` | `3` | クエリごとの実行回数 |
+| `--jobs N` | `1` | 一度に最大 N 件のクエリを並行実行（任意、レポートの順序はクエリファイルのまま） |
 | `--threshold X` | `0.5` | 発火すべきは ≥ X、すべきでないは < X で合格 |
 | `--timeout SEC` | `180` | 1 回の制限時間 |
 | `--cwd DIR` | 現在のフォルダ | エージェント命令の作業フォルダ |
@@ -113,6 +115,10 @@ skilltrigger my-skill --dry-run                  # 実行するコマンドだ�
 
 **終了コード:** `0` 全件合格（または合格率 ≥ `--fail-under`）、`1` 不足、`2` スキル・クエリ・オプション・
 コマンドが使えない。
+
+**並行実行。** クエリ同士は独立で、実際のエージェント呼び出しは 1 分以上かかることもあります。`--jobs 4`
+はクエリ 4 件を同時に実行し、レポートはクエリファイルの順のままです。1 つのクエリ内の実行は引き続き
+順番に行います。オフラインの demo エージェントは `--jobs` に関係なく同じ順序で抽選します。
 
 ## 前回の結果と比較する
 

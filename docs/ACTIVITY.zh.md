@@ -3,3 +3,5 @@
 [English](ACTIVITY.md) · [한국어](ACTIVITY.ko.md) · [日本語](ACTIVITY.ja.md) · [简体中文](ACTIVITY.zh.md)
 
 - 2026-12-23: 首次公开发布（v0.1.0）。零依赖的触发评估工具、离线 demo 智能体、`weekly-report` 示例技能以及四种语言的文档。本地单元与端到端测试 38 项全部通过。示例技能的 demo 运行 12/12 通过。dry-run 在不执行的情况下打印了 12 条 Claude 命令。
+- 2026-12-27: v0.2.0。用 `--save`、`--compare`、`--fail-on-regression` 与基准报告比较，并加强选项与基准校验。测试 52 项通过，CI（Python 3.9–3.13）通过。
+- 2026-12-28: v0.3.0。`--jobs N` 并行运行针对真实智能体的查询，报告顺序仍与查询文件一致，报告 JSON 记录 `jobs`。测试 59 项通过（含证明并发执行的屏障测试）。

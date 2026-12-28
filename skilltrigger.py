@@ -23,10 +23,11 @@ import shlex
 import subprocess
 import sys
 from collections import Counter, defaultdict, deque
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 DEFAULT_RUNS = 3
 DEFAULT_THRESHOLD = 0.5
@@ -304,16 +305,16 @@ def evaluate(
     timeout: float,
     cwd: Optional[str],
     seed: int,
+    jobs: int = 1,
 ) -> Dict[str, Any]:
     skill_name = skill["name"]
     use_claude_detect = agent == "claude" and not regex
-    results: List[Dict[str, Any]] = []
-    parse_errors = 0
-    timeouts = 0
 
-    for entry in queries:
+    def run_query(entry: Dict[str, Any]) -> Tuple[Dict[str, Any], int, int]:
         triggers = 0
         notes: List[str] = []
+        parse_errors = 0
+        timeouts = 0
         for run in range(1, runs + 1):
             if agent == "demo":
                 hit = detect_demo(entry["query"], skill["description"], skill_name, run, seed)
@@ -357,7 +358,24 @@ def evaluate(
             row["split"] = entry["split"]
         if notes:
             row["notes"] = sorted(set(notes))
+        return row, parse_errors, timeouts
+
+    # Queries are independent, so a real agent can run several at once. The
+    # offline demo agent costs nothing and stays sequential so its draw order is
+    # identical whatever --jobs says. pool.map keeps the query-file order.
+    if jobs > 1 and agent != "demo" and len(queries) > 1:
+        with ThreadPoolExecutor(max_workers=min(jobs, len(queries))) as pool:
+            outcomes = list(pool.map(run_query, queries))
+    else:
+        outcomes = [run_query(entry) for entry in queries]
+
+    results: List[Dict[str, Any]] = []
+    parse_errors = 0
+    timeouts = 0
+    for row, query_parse_errors, query_timeouts in outcomes:
         results.append(row)
+        parse_errors += query_parse_errors
+        timeouts += query_timeouts
 
     total = len(results)
     passed = sum(1 for r in results if r["passed"])
@@ -371,6 +389,7 @@ def evaluate(
         "agent": agent,
         "runs": runs,
         "threshold": threshold,
+        "jobs": jobs,
         "queries": results,
         "summary": {
             "total": total,
@@ -397,7 +416,8 @@ def render_table(report: Dict[str, Any]) -> str:
     skill = report["skill"]
     lines: List[str] = []
     lines.append(f"Skill: {skill['name']}   Queries: {len(report['queries'])}   "
-                 f"Runs each: {report['runs']}   Threshold: {report['threshold']:.2f}")
+                 f"Runs each: {report['runs']}   Threshold: {report['threshold']:.2f}"
+                 + (f"   Jobs: {report['jobs']}" if report.get("jobs", 1) > 1 else ""))
     lines.append(f"Agent: {report['agent']}")
     if report["agent"] == "demo":
         lines.append("Note: demo agent is a local stand-in. No model was called; "
@@ -593,6 +613,9 @@ def make_parser() -> argparse.ArgumentParser:
                         "agent's stdout instead of the Claude JSON check.")
     p.add_argument("--runs", type=int, default=DEFAULT_RUNS,
                    help=f"Runs per query (default: {DEFAULT_RUNS}).")
+    p.add_argument("--jobs", type=int, default=1,
+                   help="Run up to N queries at once (default: 1, one query at a time). "
+                        "Report order still follows the query file.")
     p.add_argument("--threshold", type=float, default=DEFAULT_THRESHOLD,
                    help=f"Trigger-rate threshold (default: {DEFAULT_THRESHOLD}).")
     p.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT,
@@ -637,6 +660,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.runs < 1:
         print("skilltrigger: --runs must be 1 or more.", file=sys.stderr)
         return 2
+    if args.jobs < 1:
+        print("skilltrigger: --jobs must be 1 or more.", file=sys.stderr)
+        return 2
     if not (0.0 < args.threshold <= 1.0):
         print("skilltrigger: --threshold must be above 0 and at most 1.", file=sys.stderr)
         return 2
@@ -658,7 +684,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return 2
         detect = f"regex: {args.regex}" if args.regex else "Claude JSON tool_use Skill check"
         print(f"[dry-run] skill={skill['name']} · {len(queries)} queries × {args.runs} runs · "
-              f"detection: {detect}")
+              f"detection: {detect}" + (f" · jobs: {args.jobs}" if args.jobs > 1 else ""))
         return 0
 
     if args.agent == "demo" and (args.template or args.regex):
@@ -679,6 +705,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             timeout=args.timeout,
             cwd=args.cwd,
             seed=args.seed,
+            jobs=args.jobs,
         )
     except RunnerError as exc:
         print(f"skilltrigger: {exc}", file=sys.stderr)

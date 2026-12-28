@@ -1,5 +1,15 @@
 # Release history
 
+## 2026-12-28 — v0.3.0
+
+### Added
+
+- `--jobs N` runs up to N queries at once against a real agent. Each query's runs stay
+  sequential, the report keeps the query-file order, and the offline demo agent ignores
+  the flag so its draw order never changes.
+- The JSON report records `jobs`, and the table header shows `Jobs: N` when it is above 1.
+- 7 new tests (59 in total), including a barrier test that proves queries really overlap.
+
 ## 2026-12-27 — v0.2.0
 
 ### Added

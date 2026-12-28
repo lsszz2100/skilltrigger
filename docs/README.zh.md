@@ -7,7 +7,7 @@
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-3776AB)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-15803D)](../LICENSE)
 [![Dependencies: none](https://img.shields.io/badge/dependencies-none-555555)](../skilltrigger.py)
-[![Tests: 52](https://img.shields.io/badge/tests-52%20passing-15803D)](../tests/test_skilltrigger.py)
+[![Tests: 59](https://img.shields.io/badge/tests-59%20passing-15803D)](../tests/test_skilltrigger.py)
 
 [English](../README.md) · [한국어](README.ko.md) · [日本語](README.ja.md) · [简体中文](README.zh.md)
 
@@ -49,6 +49,7 @@ Passed 9/12 (75%) · false negatives 1 · false positives 2
 
 ```sh
 skilltrigger examples/weekly-report              # 执行 claude -p "<查询>" --output-format json
+skilltrigger examples/weekly-report --jobs 4      # 同时运行 4 条查询
 skilltrigger my-skill --json --fail-under 0.9    # 适合 CI 的报告
 skilltrigger my-skill --dry-run                  # 只打印将要执行的命令
 ```
@@ -90,6 +91,7 @@ skilltrigger my-skill --dry-run                  # 只打印将要执行的命�
 | `--cmd TEMPLATE` | — | 其他智能体的命令模板 |
 | `--regex PATTERN` | — | 用 stdout 正则代替 Claude JSON 判定 |
 | `--runs N` | `3` | 每条查询运行次数 |
+| `--jobs N` | `1` | 同时运行最多 N 条查询（可选，报告顺序仍与查询文件一致） |
 | `--threshold X` | `0.5` | 应触发者 ≥ X、不应触发者 < X 为通过 |
 | `--timeout SEC` | `180` | 单次超时 |
 | `--cwd DIR` | 当前目录 | 智能体命令的工作目录 |
@@ -104,6 +106,10 @@ skilltrigger my-skill --dry-run                  # 只打印将要执行的命�
 
 **退出码：** `0` 全部通过（或通过率 ≥ `--fail-under`），`1` 未达标，`2` 技能、查询文件、选项或命令
 无法使用。
+
+**并行运行。** 各条查询相互独立，而一次真实智能体调用可能需要一分钟。`--jobs 4` 会同时运行 4 条查询，
+报告仍保持查询文件的顺序；同一条查询的多次运行依旧依次进行。离线 demo 智能体忽略 `--jobs`，抽取
+顺序不变。
 
 ## 比较两次运行结果
 
