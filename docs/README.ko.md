@@ -7,7 +7,7 @@
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-3776AB)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-15803D)](../LICENSE)
 [![Dependencies: none](https://img.shields.io/badge/dependencies-none-555555)](../skilltrigger.py)
-[![Tests: 59](https://img.shields.io/badge/tests-59%20passing-15803D)](../tests/test_skilltrigger.py)
+[![Tests: 71](https://img.shields.io/badge/tests-71%20passing-15803D)](../tests/test_skilltrigger.py)
 
 [English](../README.md) · [한국어](README.ko.md) · [日本語](README.ja.md) · [简体中文](README.zh.md)
 
@@ -111,6 +111,8 @@ skilltrigger my-skill --dry-run                  # 실행할 명령만 출력
 | `--save FILE` | — | 결과를 JSON으로 저장 (`--dry-run` 제외) |
 | `--compare FILE` | — | 이전 보고서와 비교 (최대 5 MB) |
 | `--fail-on-regression` | 꺼짐 | `--compare` 사용 시 질의 하나라도 악화되면 종료 코드 1 |
+| `--md FILE` | — | 마크다운 보고서 저장 (`-`이면 터미널 표 대신 stdout 출력, `--dry-run` 제외) |
+| `--badge FILE` | — | shields.io 엔드포인트 JSON 배지 저장 (`-`이면 표 뒤에 출력) |
 | `--json` | 꺼짐 | JSON 보고서 출력 |
 | `--dry-run` | 꺼짐 | 실행할 명령만 출력 |
 | `--seed N` | `7` | demo 에이전트의 결정적 추첨 씨앗 |
@@ -138,6 +140,20 @@ Pass rate: 100.00% → 100.00% (+0.00 pp)
 New: 0 · Removed: 0
 No change since baseline.
 ```
+
+## CI 보고서: 마크다운 요약과 배지
+
+CI 화면에 바로 붙는 출력 두 가지입니다. 별도 도구 없이 GitHub Actions 작업 요약과 README 배지를 만들 수 있습니다.
+
+```sh
+skilltrigger my-skill --md "$GITHUB_STEP_SUMMARY" --badge badge.json --fail-under 0.9
+cat badge.json
+# {"schemaVersion": 1, "label": "skilltrigger", "message": "18/20 · 90%", "color": "green"}
+```
+
+- `--md FILE`은 마크다운 보고서를 씁니다: 요약 줄, 질의별 표, 못 켜진·엉뚱하게 켜진 질의, 그리고 `--compare`를 줬다면 기준선 대비 변화와 바뀐 질의 목록까지 담습니다. `--md -`은 터미널 표 대신 이 보고서를 stdout으로 출력합니다(`--json`과 함께 쓸 수 없음).
+- `--badge FILE`은 shields.io 엔드포인트 JSON(schemaVersion 1)을 씁니다. README에서는 `https://img.shields.io/endpoint?url=<badge.json의 raw URL>`로 보여 줍니다. 색 구간: 100% brightgreen, 90% 이상 green, 75% 이상 yellowgreen, 50% 이상 yellow, 25% 이상 orange, 그 아래 red.
+- 두 파일 출력 모두 `--save`처럼 `--dry-run`에서는 건너뜁니다. 쓸 수 없는 경로면 종료 코드 2입니다.
 
 ## 끼워 쓰는 루프
 
@@ -171,7 +187,7 @@ examples/weekly-report/
   SKILL.md                           명세에 맞춘 예제 스킬
   eval_queries.json                  라벨 붙은 질의 12개 (켜짐 7 · 꺼짐 5)
   scripts/commit_digest.py           예제 스킬의 보조 스크립트
-tests/test_skilltrigger.py           단위·통합 테스트 59개
+tests/test_skilltrigger.py           단위·통합 테스트 71개
 docs/                                ko / ja / zh 문서와 활동 기록
 ```
 

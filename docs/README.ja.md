@@ -7,7 +7,7 @@
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-3776AB)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-15803D)](../LICENSE)
 [![Dependencies: none](https://img.shields.io/badge/dependencies-none-555555)](../skilltrigger.py)
-[![Tests: 59](https://img.shields.io/badge/tests-59%20passing-15803D)](../tests/test_skilltrigger.py)
+[![Tests: 71](https://img.shields.io/badge/tests-71%20passing-15803D)](../tests/test_skilltrigger.py)
 
 [English](../README.md) · [한국어](README.ko.md) · [日本語](README.ja.md) · [简体中文](README.zh.md)
 
@@ -109,6 +109,8 @@ skilltrigger my-skill --dry-run                  # 実行するコマンドだ�
 | `--save FILE` | — | 結果を JSON で保存（`--dry-run` 時を除く） |
 | `--compare FILE` | — | 保存済みのレポートと比較（最大 5 MB） |
 | `--fail-on-regression` | オフ | `--compare` でクエリが 1 件でも悪化したら終了コード 1 |
+| `--md FILE` | — | Markdown レポートを保存（`-` なら表の代わりに stdout へ出力、`--dry-run` 時はスキップ） |
+| `--badge FILE` | — | shields.io エンドポイント JSON バッジを保存（`-` なら表の後に出力） |
 | `--json` | オフ | JSON レポート |
 | `--dry-run` | オフ | 実行するコマンドだけ表示 |
 | `--seed N` | `7` | demo エージェントの決定論的な抽選シード |
@@ -136,6 +138,20 @@ Pass rate: 100.00% → 100.00% (+0.00 pp)
 New: 0 · Removed: 0
 No change since baseline.
 ```
+
+## CI レポート: Markdown 要約とバッジ
+
+CI の画面にそのまま出せる出力が 2 つあります。別のツールなしで GitHub Actions のジョブサマリーと README バッジを作れます。
+
+```sh
+skilltrigger my-skill --md "$GITHUB_STEP_SUMMARY" --badge badge.json --fail-under 0.9
+cat badge.json
+# {"schemaVersion": 1, "label": "skilltrigger", "message": "18/20 · 90%", "color": "green"}
+```
+
+- `--md FILE` は Markdown レポートを書きます。要約行、クエリごとの表、発火しなかった・誤って発火したクエリ、そして `--compare` を付けたときは基準との差分と変化したクエリの表まで入ります。`--md -` は端末の表の代わりにこのレポートを stdout へ出します（`--json` とは併用できません）。
+- `--badge FILE` は shields.io エンドポイント JSON（schemaVersion 1）を書きます。README では `https://img.shields.io/endpoint?url=<badge.json の raw URL>` で表示します。色の帯: 100% brightgreen、90% 以上 green、75% 以上 yellowgreen、50% 以上 yellow、25% 以上 orange、それ未満 red。
+- どちらのファイル出力も `--save` と同じく `--dry-run` ではスキップします。書けないパスなら終了コード 2 です。
 
 ## 組み込むループ
 

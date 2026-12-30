@@ -27,7 +27,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 DEFAULT_RUNS = 3
 DEFAULT_THRESHOLD = 0.5
@@ -593,6 +593,111 @@ def render_comparison(comparison: Dict[str, Any]) -> str:
     return re.sub(r"[\x00-\x09\x0b-\x1f\x7f-\x9f]", "", "\n".join(lines)) + "\n"
 
 
+def _md_cell(text: Any) -> str:
+    """One line of untrusted text that is safe inside a Markdown table cell."""
+    flat = " ".join(str(text).split())
+    flat = re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", "", flat)
+    return flat.replace("|", "\\|")
+
+
+def render_markdown(report: Dict[str, Any]) -> str:
+    """A GitHub-flavored Markdown report for CI step summaries and PR comments."""
+    skill = report["skill"]
+    s = report["summary"]
+    lines: List[str] = []
+    lines.append(f"## skilltrigger · `{_md_cell(skill['name'])}`")
+    lines.append("")
+    summary = (f"**{s['passed']}/{s['total']} passed ({s['pass_rate'] * 100:.0f}%)** · "
+               f"false negatives {s['false_negatives']} · false positives {s['false_positives']}")
+    if s["parse_errors"]:
+        summary += f" · parse errors {s['parse_errors']}"
+    if s["timeouts"]:
+        summary += f" · timeouts {s['timeouts']}"
+    lines.append(summary)
+    lines.append("")
+    details = (f"Agent `{_md_cell(report['agent'])}` · runs {report['runs']} · "
+               f"threshold {report['threshold']:.2f}")
+    if report.get("jobs", 1) > 1:
+        details += f" · jobs {report['jobs']}"
+    if report.get("split", "all") != "all":
+        details += f" · split `{_md_cell(report['split'])}`"
+    lines.append(details)
+    if report["agent"] == "demo":
+        lines.append("")
+        lines.append("> Demo agent: no model was called; treat these numbers as a format preview only.")
+    lines.append("")
+    lines.append("| # | Expect | Rate | Result | Query |")
+    lines.append("| ---: | :---: | :---: | :---: | --- |")
+    for i, row in enumerate(report["queries"], start=1):
+        expect = "yes" if row["should_trigger"] else "no"
+        rate = f"{row['triggers']}/{row['runs']}"
+        result = "PASS" if row["passed"] else "FAIL"
+        lines.append(f"| {i} | {expect} | {rate} | {result} | {_md_cell(row['query'])} |")
+    lines.append("")
+    if s["false_negative_queries"]:
+        lines.append("**Should have triggered but did not**")
+        lines.append("")
+        for query in s["false_negative_queries"]:
+            lines.append(f"- {_md_cell(query)}")
+        lines.append("")
+    if s["false_positive_queries"]:
+        lines.append("**Triggered but should not have**")
+        lines.append("")
+        for query in s["false_positive_queries"]:
+            lines.append(f"- {_md_cell(query)}")
+        lines.append("")
+    comparison = report.get("comparison")
+    if isinstance(comparison, dict):
+        c = comparison
+        lines.append("### Compared with baseline")
+        lines.append("")
+        lines.append(f"`{_md_cell(c.get('baseline_file', 'baseline'))}` · "
+                     f"pass rate {c['baseline_pass_rate'] * 100:.1f}% → "
+                     f"{c['current_pass_rate'] * 100:.1f}% "
+                     f"({c['pass_rate_delta'] * 100:+.2f} pp) · improved {c['improved']} · "
+                     f"regressed {c['regressed']} · new {c['new']} · removed {c['removed']}")
+        changed = [row for row in c["queries"]
+                   if row["status"] in ("improved", "regressed")]
+        if changed:
+            lines.append("")
+            lines.append("| Change | Before | After | Query |")
+            lines.append("| --- | :---: | :---: | --- |")
+            for row in changed:
+                label = row["status"]
+                if row["flipped"]:
+                    label += " (FAIL→PASS)" if row["status"] == "improved" else " (PASS→FAIL)"
+                lines.append(f"| {label} | {row['baseline_count']} | {row['current_count']} | "
+                             f"{_md_cell(row['query'])} |")
+        lines.append("")
+    return "\n".join(lines).rstrip("\n") + "\n"
+
+
+def badge_color(pass_rate: float) -> str:
+    """Shields.io color for a pass fraction."""
+    if pass_rate >= 1.0:
+        return "brightgreen"
+    if pass_rate >= 0.9:
+        return "green"
+    if pass_rate >= 0.75:
+        return "yellowgreen"
+    if pass_rate >= 0.5:
+        return "yellow"
+    if pass_rate >= 0.25:
+        return "orange"
+    return "red"
+
+
+def render_badge(report: Dict[str, Any]) -> Dict[str, Any]:
+    """A shields.io endpoint JSON (schemaVersion 1) for the pass rate."""
+    s = report["summary"]
+    return {
+        "schemaVersion": 1,
+        "label": "skilltrigger",
+        "message": f"{s['passed']}/{s['total']} · {s['pass_rate'] * 100:.0f}%",
+        "color": badge_color(s["pass_rate"]),
+    }
+
+
 def make_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="skilltrigger",
@@ -632,6 +737,11 @@ def make_parser() -> argparse.ArgumentParser:
     p.add_argument("--compare", metavar="FILE", help="Compare with a previous JSON report.")
     p.add_argument("--fail-on-regression", action="store_true",
                    help="Exit 1 if any compared query regresses.")
+    p.add_argument("--md", metavar="FILE",
+                   help="Write a Markdown report to FILE (use - for stdout instead of the table). "
+                        "Useful for a GitHub Actions step summary.")
+    p.add_argument("--badge", metavar="FILE",
+                   help="Write a shields.io endpoint JSON badge to FILE (use - for stdout).")
     p.add_argument("--json", action="store_true", help="Print the report as JSON.")
     p.add_argument("--dry-run", action="store_true",
                    help="Print the commands that would run, without running them.")
@@ -668,6 +778,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 2
     if not (0.0 <= args.fail_under <= 1.0):
         print("skilltrigger: --fail-under must be between 0 and 1.", file=sys.stderr)
+        return 2
+    if args.md == "-" and args.json:
+        print("skilltrigger: --md - and --json both write to stdout; pick one.", file=sys.stderr)
         return 2
 
     if args.dry_run:
@@ -725,12 +838,32 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             except OSError as exc:
                 print(f"skilltrigger: cannot save report: {exc.strerror}", file=sys.stderr)
                 return 2
+    markdown_text = render_markdown(report)
+    outputs: List[Tuple[Optional[str], str, str]] = []
+    if args.md is not None and args.md != "-":
+        outputs.append((args.md, markdown_text, "Markdown report"))
+    if args.badge is not None and args.badge != "-":
+        badge_text = json.dumps(render_badge(report), ensure_ascii=False) + "\n"
+        outputs.append((args.badge, badge_text, "badge"))
+    for path, content, label in outputs:
+        try:
+            Path(path).write_text(content, encoding="utf-8")
+        except OSError as exc:
+            print(f"skilltrigger: cannot write {label}: {exc.strerror}", file=sys.stderr)
+            return 2
+
     if args.json:
         sys.stdout.write(payload)
+    elif args.md == "-":
+        sys.stdout.write(markdown_text)
+        if args.badge == "-":
+            sys.stdout.write(json.dumps(render_badge(report), ensure_ascii=False) + "\n")
     else:
         sys.stdout.write(render_table(report))
         if baseline is not None:
             sys.stdout.write(render_comparison(report["comparison"]))
+        if args.badge == "-":
+            sys.stdout.write(json.dumps(render_badge(report), ensure_ascii=False) + "\n")
 
     if args.fail_on_regression and baseline is not None and report["comparison"]["regressed"]:
         return 1

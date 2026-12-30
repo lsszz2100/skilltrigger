@@ -1,5 +1,19 @@
 # Release history
 
+## 2026-12-30 — v0.4.0
+
+### Added
+
+- `--md FILE` writes a GitHub-flavored Markdown report: summary line, per-query table, the missed
+  and unwanted triggers, and — with `--compare` — the baseline delta and the queries that changed.
+  `--md -` prints the report to stdout instead of the terminal table (cannot be combined with
+  `--json`). A path that cannot be written exits 2.
+- `--badge FILE` writes a shields.io endpoint JSON badge (schemaVersion 1) with a pass-rate
+  message such as `9/12 · 75%` and five color bands (100% brightgreen, ≥ 90% green, ≥ 75%
+  yellowgreen, ≥ 50% yellow, ≥ 25% orange, below red). `--badge -` prints it after the table.
+- Both file outputs are skipped with `--dry-run`, like `--save`.
+- 12 new tests (71 in total).
+
 ## 2026-12-28 — v0.3.0
 
 ### Added

@@ -7,7 +7,7 @@
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-3776AB)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-15803D)](../LICENSE)
 [![Dependencies: none](https://img.shields.io/badge/dependencies-none-555555)](../skilltrigger.py)
-[![Tests: 59](https://img.shields.io/badge/tests-59%20passing-15803D)](../tests/test_skilltrigger.py)
+[![Tests: 71](https://img.shields.io/badge/tests-71%20passing-15803D)](../tests/test_skilltrigger.py)
 
 [English](../README.md) · [한국어](README.ko.md) · [日本語](README.ja.md) · [简体中文](README.zh.md)
 
@@ -100,6 +100,8 @@ skilltrigger my-skill --dry-run                  # 只打印将要执行的命�
 | `--save FILE` | — | 保存 JSON 报告（`--dry-run` 时不保存） |
 | `--compare FILE` | — | 与已保存的报告比较（最大 5 MB） |
 | `--fail-on-regression` | 关 | 配合 `--compare` 使用，任一查询表现退步时以代码 1 退出 |
+| `--md FILE` | — | 保存 Markdown 报告（`-` 则代替表格输出到 stdout，`--dry-run` 时跳过） |
+| `--badge FILE` | — | 保存 shields.io endpoint JSON 徽章（`-` 则输出在表格之后） |
 | `--json` | 关 | 输出 JSON 报告 |
 | `--dry-run` | 关 | 只打印要执行的命令 |
 | `--seed N` | `7` | demo 智能体的确定性抽取种子 |
@@ -127,6 +129,20 @@ Pass rate: 100.00% → 100.00% (+0.00 pp)
 New: 0 · Removed: 0
 No change since baseline.
 ```
+
+## CI 报告：Markdown 摘要与徽章
+
+两个输出可以直接放进 CI 页面 —— GitHub Actions 任务摘要和 README 徽章，不需要第二个工具。
+
+```sh
+skilltrigger my-skill --md "$GITHUB_STEP_SUMMARY" --badge badge.json --fail-under 0.9
+cat badge.json
+# {"schemaVersion": 1, "label": "skilltrigger", "message": "18/20 · 90%", "color": "green"}
+```
+
+- `--md FILE` 写出 Markdown 报告：摘要行、逐条查询表、漏触发与误触发的查询；带 `--compare` 时还包括与基准的差值及发生变化的查询表。`--md -` 用该报告代替终端表格输出到 stdout（不能与 `--json` 同时使用）。
+- `--badge FILE` 写出 shields.io endpoint JSON（schemaVersion 1）。在 README 中用 `https://img.shields.io/endpoint?url=<badge.json 的 raw URL>` 显示。颜色区间：100% brightgreen，≥ 90% green，≥ 75% yellowgreen，≥ 50% yellow，≥ 25% orange，其余 red。
+- 与 `--save` 一样，两个文件输出在 `--dry-run` 时跳过；路径无法写入时以代码 2 退出。
 
 ## 它所在的循环
 

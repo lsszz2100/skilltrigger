@@ -7,7 +7,7 @@
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-3776AB)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-15803D)](LICENSE)
 [![Dependencies: none](https://img.shields.io/badge/dependencies-none-555555)](skilltrigger.py)
-[![Tests: 59](https://img.shields.io/badge/tests-59%20passing-15803D)](tests/test_skilltrigger.py)
+[![Tests: 71](https://img.shields.io/badge/tests-71%20passing-15803D)](tests/test_skilltrigger.py)
 
 [English](README.md) · [한국어](docs/README.ko.md) · [日本語](docs/README.ja.md) · [简体中文](docs/README.zh.md)
 
@@ -119,6 +119,8 @@ a `{query}` placeholder gets the query appended as its last argument.
 | `--save FILE` | — | Save the JSON report unless running with `--dry-run` |
 | `--compare FILE` | — | Compare with a saved report (up to 5 MB) |
 | `--fail-on-regression` | off | With `--compare`, exit 1 if any query regresses |
+| `--md FILE` | — | Write a Markdown report (`-` prints it to stdout instead of the table; skipped with `--dry-run`) |
+| `--badge FILE` | — | Write a shields.io endpoint JSON badge (`-` prints it after the table) |
 | `--json` | off | Machine-readable report |
 | `--dry-run` | off | Print the commands that would run |
 | `--seed N` | `7` | Seed for the demo agent's deterministic draw |
@@ -146,6 +148,27 @@ Pass rate: 100.00% → 100.00% (+0.00 pp)
 New: 0 · Removed: 0
 No change since baseline.
 ```
+
+## CI reports: Markdown summary and badge
+
+Two outputs put a run where your CI already shows pages — a GitHub Actions job summary and a
+README badge — without a second tool.
+
+```sh
+skilltrigger my-skill --md "$GITHUB_STEP_SUMMARY" --badge badge.json --fail-under 0.9
+cat badge.json
+# {"schemaVersion": 1, "label": "skilltrigger", "message": "18/20 · 90%", "color": "green"}
+```
+
+- `--md FILE` writes a Markdown report: a summary line, the per-query table, the missed and
+  unwanted triggers, and — when `--compare` is passed — the baseline delta with the queries that
+  changed. `--md -` prints that report to stdout in place of the terminal table (it cannot be
+  combined with `--json`).
+- `--badge FILE` writes a shields.io endpoint JSON (schemaVersion 1). Show it in a README with
+  `https://img.shields.io/endpoint?url=<raw URL of badge.json>`. Color bands: 100% brightgreen,
+  ≥ 90% green, ≥ 75% yellowgreen, ≥ 50% yellow, ≥ 25% orange, below that red.
+- Both file outputs are skipped with `--dry-run`, like `--save`. A path that cannot be written
+  exits 2.
 
 ## The loop it fits in
 
@@ -181,7 +204,7 @@ examples/weekly-report/
   SKILL.md                           a spec-shaped example skill
   eval_queries.json                  12 labelled queries (7 should, 5 should not)
   scripts/commit_digest.py           the skill's bundled helper script
-tests/test_skilltrigger.py           59 unit and end-to-end tests
+tests/test_skilltrigger.py           71 unit and end-to-end tests
 docs/                                README and activity in ko / ja / zh
 ```
 

@@ -590,5 +590,127 @@ class ExampleScriptTests(unittest.TestCase):
             self.assertIn("Not inside a Git repository", proc.stderr)
 
 
+class MarkdownAndBadgeTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        self.md = self.dir / "report.md"
+        self.badge = self.dir / "badge.json"
+        self.baseline = self.dir / "previous.json"
+
+    def cli(self, *args):
+        return subprocess.run([sys.executable, str(ROOT / "skilltrigger.py"), str(EXAMPLE),
+                               "--agent", "demo", "--seed", "11", "--fail-under", "0", *args],
+                              capture_output=True, text=True)
+
+    def test_markdown_report_structure(self):
+        p = self.cli("--md", "-")
+        self.assertEqual(p.returncode, 0)
+        out = p.stdout
+        self.assertTrue(out.startswith("## skilltrigger · `weekly-report`"))
+        self.assertIn("**9/12 passed (75%)** · false negatives 1 · false positives 2", out)
+        self.assertIn("Agent `demo` · runs 3 · threshold 0.50", out)
+        self.assertIn("| # | Expect | Rate | Result | Query |", out)
+        self.assertIn("| 1 | yes | 1/3 | FAIL |", out)
+        self.assertIn("Should have triggered but did not", out)
+        self.assertIn("Triggered but should not have", out)
+        self.assertNotIn("---\n", out)
+        self.assertTrue(out.endswith("\n"))
+        self.assertFalse(out.endswith("\n\n"))
+
+    def test_markdown_file_leaves_terminal_table(self):
+        plain = self.cli()
+        p = self.cli("--md", self.md)
+        self.assertEqual(p.returncode, 0)
+        self.assertEqual(p.stdout, plain.stdout)
+        text = self.md.read_text(encoding="utf-8")
+        self.assertIn("## skilltrigger · `weekly-report`", text)
+        self.assertTrue(text.endswith("\n"))
+
+    def test_dry_run_skips_md_and_badge(self):
+        p = self.cli("--dry-run", "--md", self.md, "--badge", self.badge)
+        self.assertEqual(p.returncode, 0)
+        self.assertFalse(self.md.exists())
+        self.assertFalse(self.badge.exists())
+
+    def test_md_stdout_conflicts_with_json(self):
+        p = self.cli("--md", "-", "--json")
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("pick one", p.stderr)
+
+    def test_unwritable_paths_exit_2(self):
+        for flag in ("--md", "--badge"):
+            for path in (self.dir / "missing" / "x", self.dir):
+                p = self.cli(flag, path)
+                self.assertEqual(p.returncode, 2)
+                self.assertIn("skilltrigger:", p.stderr)
+                self.assertNotIn("Traceback", p.stderr)
+
+    def test_badge_file(self):
+        p = self.cli("--badge", self.badge)
+        self.assertEqual(p.returncode, 0)
+        data = json.loads(self.badge.read_text(encoding="utf-8"))
+        self.assertEqual(data, {"schemaVersion": 1, "label": "skilltrigger",
+                                "message": "9/12 · 75%", "color": "yellowgreen"})
+        self.assertEqual(self.badge.read_text(encoding="utf-8"),
+                         json.dumps(data, ensure_ascii=False) + "\n")
+
+    def test_badge_stdout_follows_table(self):
+        p = self.cli("--badge", "-")
+        self.assertEqual(p.returncode, 0)
+        self.assertIn("Passed 9/12", p.stdout)
+        self.assertEqual(json.loads(p.stdout.strip().splitlines()[-1])["schemaVersion"], 1)
+
+    def test_md_and_badge_stdout_keep_order(self):
+        p = self.cli("--md", "-", "--badge", "-")
+        self.assertEqual(p.returncode, 0)
+        lines = p.stdout.strip().splitlines()
+        self.assertEqual(json.loads(lines[-1])["message"], "9/12 · 75%")
+        self.assertTrue(lines[0].startswith("## skilltrigger"))
+
+    def test_markdown_includes_comparison(self):
+        self.cli("--save", self.baseline)
+        p = self.cli("--compare", self.baseline, "--md", "-")
+        self.assertEqual(p.returncode, 0)
+        self.assertIn("### Compared with baseline", p.stdout)
+        self.assertIn("`previous.json`", p.stdout)
+        self.assertIn("pass rate 75.0% → 75.0% (+0.00 pp)", p.stdout)
+        self.assertIn("improved 0 · regressed 0 · new 0 · removed 0", p.stdout)
+
+    def test_markdown_escapes_pipes_and_newlines(self):
+        report = {"skill": {"name": "x|y"}, "agent": "demo", "runs": 1, "threshold": 0.5,
+                  "jobs": 1, "split": "all",
+                  "queries": [{"query": "left | right\nnext", "should_trigger": True,
+                               "triggers": 1, "runs": 1, "passed": True}],
+                  "summary": {"total": 1, "passed": 1, "failed": 0, "pass_rate": 1.0,
+                              "false_negatives": 0, "false_positives": 0,
+                              "false_negative_queries": [], "false_positive_queries": [],
+                              "parse_errors": 0, "timeouts": 0}}
+        out = st.render_markdown(report)
+        self.assertIn("`x\\|y`", out)
+        self.assertIn("| 1 | yes | 1/1 | PASS | left \\| right next |", out)
+        self.assertIn("false negatives 0 · false positives 0", out)
+
+    def test_markdown_shows_jobs_and_split(self):
+        report = {"skill": {"name": "s"}, "agent": "claude", "runs": 3, "threshold": 0.5,
+                  "jobs": 4, "split": "validation",
+                  "queries": [],
+                  "summary": {"total": 0, "passed": 0, "failed": 0, "pass_rate": 0.0,
+                              "false_negatives": 0, "false_positives": 0,
+                              "false_negative_queries": [], "false_positive_queries": [],
+                              "parse_errors": 2, "timeouts": 1}}
+        out = st.render_markdown(report)
+        self.assertIn("Agent `claude` · runs 3 · threshold 0.50 · jobs 4 · split `validation`", out)
+        self.assertIn("parse errors 2 · timeouts 1", out)
+        self.assertNotIn("Demo agent", out)
+
+    def test_badge_color_bands(self):
+        for rate, color in ((1.0, "brightgreen"), (0.9, "green"), (0.89, "yellowgreen"),
+                            (0.75, "yellowgreen"), (0.74, "yellow"), (0.5, "yellow"),
+                            (0.49, "orange"), (0.25, "orange"), (0.24, "red"), (0.0, "red")):
+            self.assertEqual(st.badge_color(rate), color)
+
+
 if __name__ == "__main__":
     unittest.main()
