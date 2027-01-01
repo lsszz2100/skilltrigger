@@ -8,6 +8,8 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-15803D)](../LICENSE)
 [![Dependencies: none](https://img.shields.io/badge/dependencies-none-555555)](../skilltrigger.py)
 [![Tests: 84](https://img.shields.io/badge/tests-84%20passing-15803D)](../tests/test_skilltrigger.py)
+[![Listed in awesome-claude-code-toolkit](https://img.shields.io/badge/awesome--claude--code--toolkit-listed-6b4fbb.svg)](https://github.com/rohitg00/awesome-claude-code-toolkit)
+[![GitHub stars](https://img.shields.io/github/stars/lsszz2100/skilltrigger?style=social)](https://github.com/lsszz2100/skilltrigger/stargazers)
 
 [English](../README.md) · [한국어](README.ko.md) · [日本語](README.ja.md) · [简体中文](README.zh.md)
 
@@ -194,5 +196,7 @@ Description diagnosis
 - **样本小会有噪声。** 每条 3 次能分开 0/3 和 3/3，分不开 1/3 和 2/3。临界查询请调大 `--runs`。
 - 判定依赖于智能体如何报告工具调用。Claude Code 判定遵循官方文档的 JSON 形态，其他智能体请用
   `--regex` 适配。
+
+⭐ 如果它帮助你让技能在该触发时触发，欢迎给仓库点个 [Star](https://github.com/lsszz2100/skilltrigger/stargazers)，也欢迎 Issue 和建议。
 
 [许可](../LICENSE) · [变更记录](../CHANGELOG.md) · [安全](../SECURITY.md) · [活动记录](ACTIVITY.md)

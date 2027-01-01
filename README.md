@@ -8,6 +8,8 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-15803D)](LICENSE)
 [![Dependencies: none](https://img.shields.io/badge/dependencies-none-555555)](skilltrigger.py)
 [![Tests: 84](https://img.shields.io/badge/tests-84%20passing-15803D)](tests/test_skilltrigger.py)
+[![Listed in awesome-claude-code-toolkit](https://img.shields.io/badge/awesome--claude--code--toolkit-listed-6b4fbb.svg)](https://github.com/rohitg00/awesome-claude-code-toolkit)
+[![GitHub stars](https://img.shields.io/github/stars/lsszz2100/skilltrigger?style=social)](https://github.com/lsszz2100/skilltrigger/stargazers)
 
 [English](README.md) · [한국어](docs/README.ko.md) · [日本語](docs/README.ja.md) · [简体中文](docs/README.zh.md)
 
@@ -258,5 +260,7 @@ python3 skilltrigger.py examples/weekly-report --agent demo --seed 7
 
 CI runs the tests on Python 3.9–3.13 and checks that the example skill passes the demo run.
 Built with no runtime dependencies so it installs anywhere Python does.
+
+⭐ If this helps your skills trigger when they should, [star the repository](https://github.com/lsszz2100/skilltrigger/stargazers) — issues and ideas are welcome.
 
 [License](LICENSE) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md) · [Activity](docs/ACTIVITY.md)

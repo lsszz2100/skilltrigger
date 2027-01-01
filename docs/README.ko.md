@@ -8,6 +8,8 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-15803D)](../LICENSE)
 [![Dependencies: none](https://img.shields.io/badge/dependencies-none-555555)](../skilltrigger.py)
 [![Tests: 84](https://img.shields.io/badge/tests-84%20passing-15803D)](../tests/test_skilltrigger.py)
+[![Listed in awesome-claude-code-toolkit](https://img.shields.io/badge/awesome--claude--code--toolkit-listed-6b4fbb.svg)](https://github.com/rohitg00/awesome-claude-code-toolkit)
+[![GitHub stars](https://img.shields.io/github/stars/lsszz2100/skilltrigger?style=social)](https://github.com/lsszz2100/skilltrigger/stargazers)
 
 [English](../README.md) · [한국어](README.ko.md) · [日本語](README.ja.md) · [简体中文](README.zh.md)
 
@@ -229,5 +231,7 @@ python3 skilltrigger.py examples/weekly-report --agent demo --seed 7
 ```
 
 CI는 Python 3.9–3.13에서 테스트를 돌리고 예제 스킬의 demo 실행이 통과하는지 확인합니다.
+
+⭐ 스킬이 켜져야 할 때 켜지는 데 도움이 되었다면 저장소에 [Star](https://github.com/lsszz2100/skilltrigger/stargazers)를 눌러 주세요. 이슈와 아이디어는 언제나 환영합니다.
 
 [라이선스](../LICENSE) · [변경 이력](../CHANGELOG.md) · [보안](../SECURITY.md) · [활동](ACTIVITY.md)

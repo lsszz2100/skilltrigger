@@ -8,6 +8,8 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-15803D)](../LICENSE)
 [![Dependencies: none](https://img.shields.io/badge/dependencies-none-555555)](../skilltrigger.py)
 [![Tests: 84](https://img.shields.io/badge/tests-84%20passing-15803D)](../tests/test_skilltrigger.py)
+[![Listed in awesome-claude-code-toolkit](https://img.shields.io/badge/awesome--claude--code--toolkit-listed-6b4fbb.svg)](https://github.com/rohitg00/awesome-claude-code-toolkit)
+[![GitHub stars](https://img.shields.io/github/stars/lsszz2100/skilltrigger?style=social)](https://github.com/lsszz2100/skilltrigger/stargazers)
 
 [English](../README.md) · [한국어](README.ko.md) · [日本語](README.ja.md) · [简体中文](README.zh.md)
 
@@ -214,5 +216,7 @@ python3 skilltrigger.py examples/weekly-report --agent demo --seed 7
 ```
 
 CI は Python 3.9–3.13 でテストを回し、例のスキルが demo 実行で合格するか確認します。
+
+⭐ スキルが発火すべきときに発火する助けになったら、リポジトリに [Star](https://github.com/lsszz2100/skilltrigger/stargazers) をお願いします。Issue やアイデアも歓迎です。
 
 [ライセンス](../LICENSE) · [変更履歴](../CHANGELOG.md) · [セキュリティ](../SECURITY.md) · [活動](ACTIVITY.md)
