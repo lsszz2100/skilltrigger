@@ -1,5 +1,22 @@
 # Release history
 
+## 2027-01-01 — v0.5.0
+
+### Added
+
+- `--suggest` adds a description diagnosis after the report: for each missed trigger the query's
+  content words the description never says (`missing_words`, plus the words it already shares),
+  and for each unwanted trigger the words the description shares with the query
+  (`shared_words`) — the place a boundary belongs. Words repeated across two or more misses are
+  listed separately as `repeated_missing_words`.
+- The diagnosis also appears as a `### Description diagnosis` section in the `--md FILE` /
+  `--md -` Markdown report, and `--suggest --json` adds a `suggestions` object to the JSON report
+  (`description_words`, `description_chars`, `false_negatives`, `false_positives`,
+  `repeated_missing_words`).
+- Words come from the same lowercase tokenizer the demo agent uses; conversational filler
+  (`before`, `please`, `put together`, ...) is dropped from the missing list.
+- 13 new tests (84 in total).
+
 ## 2026-12-30 — v0.4.0
 
 ### Added

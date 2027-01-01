@@ -7,7 +7,7 @@
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-3776AB)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-15803D)](../LICENSE)
 [![Dependencies: none](https://img.shields.io/badge/dependencies-none-555555)](../skilltrigger.py)
-[![Tests: 71](https://img.shields.io/badge/tests-71%20passing-15803D)](../tests/test_skilltrigger.py)
+[![Tests: 84](https://img.shields.io/badge/tests-84%20passing-15803D)](../tests/test_skilltrigger.py)
 
 [English](../README.md) · [한국어](README.ko.md) · [日本語](README.ja.md) · [简体中文](README.zh.md)
 
@@ -52,6 +52,7 @@ skilltrigger examples/weekly-report              # 执行 claude -p "<查询>" -
 skilltrigger examples/weekly-report --jobs 4      # 同时运行 4 条查询
 skilltrigger my-skill --json --fail-under 0.9    # 适合 CI 的报告
 skilltrigger my-skill --dry-run                  # 只打印将要执行的命令
+skilltrigger my-skill --suggest                   # 对失败查询做逐词描述诊断
 ```
 
 ## 评估文件
@@ -102,6 +103,7 @@ skilltrigger my-skill --dry-run                  # 只打印将要执行的命�
 | `--fail-on-regression` | 关 | 配合 `--compare` 使用，任一查询表现退步时以代码 1 退出 |
 | `--md FILE` | — | 保存 Markdown 报告（`-` 则代替表格输出到 stdout，`--dry-run` 时跳过） |
 | `--badge FILE` | — | 保存 shields.io endpoint JSON 徽章（`-` 则输出在表格之后） |
+| `--suggest` | 关 | 增加描述诊断：漏触发查询中缺失的词、拉入误触发查询的共享词、在多条查询中重复的词（`--dry-run` 时跳过） |
 | `--json` | 关 | 输出 JSON 报告 |
 | `--dry-run` | 关 | 只打印要执行的命令 |
 | `--seed N` | `7` | demo 智能体的确定性抽取种子 |
@@ -143,6 +145,34 @@ cat badge.json
 - `--md FILE` 写出 Markdown 报告：摘要行、逐条查询表、漏触发与误触发的查询；带 `--compare` 时还包括与基准的差值及发生变化的查询表。`--md -` 用该报告代替终端表格输出到 stdout（不能与 `--json` 同时使用）。
 - `--badge FILE` 写出 shields.io endpoint JSON（schemaVersion 1）。在 README 中用 `https://img.shields.io/endpoint?url=<badge.json 的 raw URL>` 显示。颜色区间：100% brightgreen，≥ 90% green，≥ 75% yellowgreen，≥ 50% yellow，≥ 25% orange，其余 red。
 - 与 `--save` 一样，两个文件输出在 `--dry-run` 时跳过；路径无法写入时以代码 2 退出。
+
+## 描述诊断：`--suggest`
+
+PASS/FAIL 表告诉你哪些查询失败；`--suggest` 进一步逐词说明原因。它把每条失败的查询与 `description` 已经在用的词放在一起对照。
+
+```sh
+skilltrigger examples/weekly-report --agent demo --seed 11 --suggest --fail-under 0
+```
+
+```text
+Description diagnosis
+  Description: 23 content words, 335 characters
+  Missed triggers (1) — words the query uses that the description never says:
+    - Can you put together my weekly report from the repo? I need to send it to my manager befo…
+        missing: repo
+  Unwanted triggers (2) — words shared with the description that pulled the query in; name that topic as out of scope:
+    - Write a monthly report of Q4 revenue from this CSV.
+        shared: report
+    - Can you review this pull request and tell me whether the retry logic is right?
+        shared: pull
+```
+
+- **漏触发的查询**列出查询中的实词（小写、至少 3 个字母或数字、去掉常见词和口语废话）里描述从未出现的词 —— 上例中查询的 `repo` 对应描述里的 `repository`。在两条以上查询中重复的词会单独列在 `Repeated across misses:` 一行：那是应当以类别写进描述的话题，而不是照抄的词。
+- **误触发的查询**列出描述已经与查询共享的词。重叠处就是该写边界的地方（“不把 CSV 变成营收报告”）。
+- 如果一条漏触发查询的词在描述里全都有，会显示 `missing: none` —— 词已经有了，把目标写清楚（“Use when ...”），不必再加词。
+- `--md FILE` / `--md -` 会增加一个 `### Description diagnosis` 小节（两张小表）；`--suggest --json` 会在报告中加入 `suggestions` 对象：`description_words`、`description_chars`、`false_negatives`（各含 `missing_words`、`overlap_words`）、`false_positives`（各含 `shared_words`）和 `repeated_missing_words`。
+- 词表使用与 demo 智能体相同的小写分词器，因此韩语、日语、中文查询大多得到空列表；字数和词数照常显示。
+- 诊断输出在表格和基准比较之后、`--badge -` 行之前，`--dry-run` 时跳过。
 
 ## 它所在的循环
 

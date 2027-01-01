@@ -712,5 +712,155 @@ class MarkdownAndBadgeTests(unittest.TestCase):
             self.assertEqual(st.badge_color(rate), color)
 
 
+class SuggestTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+
+    def cli(self, *args, seed="11"):
+        return subprocess.run([sys.executable, str(ROOT / "skilltrigger.py"), str(EXAMPLE),
+                               "--agent", "demo", "--seed", seed, "--fail-under", "0", *args],
+                              capture_output=True, text=True)
+
+    def test_build_suggestions_words(self):
+        skill = {"name": "s", "description": "Analyse CSV data with charts and spreadsheet formulas."}
+        report = {"queries": [
+            {"query": "Make a dashboard from my sales figures", "should_trigger": True, "passed": False},
+            {"query": "dashboard for quarterly revenue", "should_trigger": True, "passed": False},
+            {"query": "review the csv export", "should_trigger": False, "passed": False},
+            {"query": "untouched query words", "should_trigger": True, "passed": True},
+        ]}
+        s = st.build_suggestions(skill, report)
+        self.assertEqual(s["description_chars"], len(skill["description"]))
+        self.assertEqual(s["description_words"], 6)
+        self.assertEqual([m["query"] for m in s["false_negatives"]],
+                         ["Make a dashboard from my sales figures", "dashboard for quarterly revenue"])
+        self.assertEqual(s["false_negatives"][0]["missing_words"], ["dashboard", "figures", "sales"])
+        self.assertEqual(s["false_negatives"][0]["overlap_words"], [])
+        self.assertEqual(s["false_positives"], [{"query": "review the csv export", "shared_words": ["csv"]}])
+        self.assertEqual(s["repeated_missing_words"], [{"word": "dashboard", "missed_queries": 2}])
+
+    def test_build_suggestions_skips_filler(self):
+        skill = {"name": "s", "description": "Analyse CSV data."}
+        report = {"queries": [{"query": "please put together and send the pipeline before today",
+                              "should_trigger": True, "passed": False}]}
+        s = st.build_suggestions(skill, report)
+        self.assertEqual(s["false_negatives"][0]["missing_words"], ["pipeline"])
+
+    def test_cli_text_diagnosis(self):
+        p = self.cli("--suggest")
+        self.assertEqual(p.returncode, 0)
+        out = p.stdout
+        self.assertIn("Description diagnosis", out)
+        self.assertIn("Description: 23 content words, 335 characters", out)
+        self.assertIn("missing: repo", out)
+        self.assertIn("shared: report", out)
+        self.assertIn("shared: pull", out)
+        self.assertLess(out.index("Passed 9/12"), out.index("Description diagnosis"))
+        self.assertTrue(out.endswith("\n"))
+
+    def test_diagnosis_absent_without_flag(self):
+        plain = self.cli()
+        self.assertNotIn("Description diagnosis", plain.stdout)
+        report = json.loads(self.cli("--json").stdout)
+        self.assertNotIn("suggestions", report)
+
+    def test_json_includes_suggestions(self):
+        p = self.cli("--suggest", "--json")
+        self.assertEqual(p.returncode, 0)
+        suggestions = json.loads(p.stdout)["suggestions"]
+        self.assertEqual(suggestions["description_words"], 23)
+        self.assertEqual(suggestions["description_chars"], 335)
+        self.assertEqual(suggestions["false_negatives"][0]["missing_words"], ["repo"])
+        self.assertEqual(suggestions["false_negatives"][0]["overlap_words"],
+                         ["manager", "report", "weekly"])
+        self.assertEqual([row["shared_words"] for row in suggestions["false_positives"]],
+                         [["report"], ["pull"]])
+        self.assertEqual(suggestions["repeated_missing_words"], [])
+
+    def test_markdown_section(self):
+        p = self.cli("--suggest", "--md", "-")
+        self.assertEqual(p.returncode, 0)
+        out = p.stdout
+        self.assertIn("### Description diagnosis", out)
+        self.assertIn("Description: 23 content words, 335 characters.", out)
+        self.assertIn("| Query | Missing words | Already shared |", out)
+        self.assertIn("| repo | manager, report, weekly |", out)
+        self.assertIn("| Write a monthly report of Q4 revenue from this CSV. | report |", out)
+        self.assertIn("| Can you review this pull request and tell me whether the retry logic is right? | pull |", out)
+        self.assertTrue(out.endswith("\n"))
+        self.assertFalse(out.endswith("\n\n"))
+
+    def test_clean_run_says_nothing_to_diagnose(self):
+        p = self.cli("--suggest", seed="3")
+        self.assertEqual(p.returncode, 0)
+        self.assertIn("No missed or unwanted triggers to diagnose.", p.stdout)
+        md = self.cli("--suggest", "--md", "-", seed="3")
+        self.assertIn("### Description diagnosis", md.stdout)
+        self.assertIn("No missed or unwanted triggers to diagnose.", md.stdout)
+
+    def test_badge_stays_last_with_suggest(self):
+        p = self.cli("--suggest", "--badge", "-")
+        self.assertEqual(p.returncode, 0)
+        lines = p.stdout.strip().splitlines()
+        self.assertEqual(json.loads(lines[-1])["message"], "9/12 · 75%")
+        self.assertIn("Description diagnosis", p.stdout)
+        self.assertLess(p.stdout.index("Description diagnosis"),
+                        p.stdout.index('{"schemaVersion": 1, "label": "skilltrigger"'))
+
+    def test_suggest_follows_comparison(self):
+        baseline = self.dir / "baseline.json"
+        self.assertEqual(self.cli("--save", str(baseline)).returncode, 0)
+        p = self.cli("--suggest", "--compare", str(baseline))
+        self.assertEqual(p.returncode, 0)
+        out = p.stdout
+        self.assertLess(out.index("Pass rate:"), out.index("Description diagnosis"))
+
+    def test_dry_run_has_no_diagnosis(self):
+        p = self.cli("--suggest", "--dry-run")
+        self.assertEqual(p.returncode, 0)
+        self.assertNotIn("Description diagnosis", p.stdout)
+
+    def test_empty_word_lists_explained(self):
+        skill = {"name": "s", "description": "Analyse csv data with charts."}
+        report = {"queries": [
+            {"query": "analyse csv data with charts", "should_trigger": True, "passed": False},
+            {"query": "deploy kubernetes cluster", "should_trigger": False, "passed": False},
+        ]}
+        s = st.build_suggestions(skill, report)
+        self.assertEqual(s["false_negatives"][0]["missing_words"], [])
+        self.assertEqual(s["false_positives"][0]["shared_words"], [])
+        text = st.render_suggestions(s)
+        self.assertIn("missing: none", text)
+        self.assertIn("shared: none", text)
+        md = "\n".join(st._markdown_suggestions(s))
+        self.assertIn("state the goal plainly", md)
+        self.assertIn("add a short boundary", md)
+
+    def test_repeated_words_rendered(self):
+        skill = {"name": "s", "description": "Analyse csv data."}
+        report = {"queries": [
+            {"query": "build a dashboard", "should_trigger": True, "passed": False},
+            {"query": "dashboard layout", "should_trigger": True, "passed": False},
+        ]}
+        s = st.build_suggestions(skill, report)
+        text = st.render_suggestions(s)
+        self.assertIn("Repeated across misses: dashboard (2)", text)
+        self.assertIn("pasting the exact words", text)
+        md = "\n".join(st._markdown_suggestions(s))
+        self.assertIn("**Repeated across misses:** dashboard (2)", md)
+
+    def test_markdown_escapes_suggestions(self):
+        suggestions = {"description_words": 1, "description_chars": 3,
+                       "false_negatives": [{"query": "left | right\nnext", "missing_words": ["a|b"],
+                                             "overlap_words": []}],
+                       "false_positives": [{"query": "pipe | neg", "shared_words": []}],
+                       "repeated_missing_words": []}
+        md = "\n".join(st._markdown_suggestions(suggestions))
+        self.assertIn("| left \\| right next | a\\|b |", md)
+        self.assertIn("| pipe \\| neg | none — add a short boundary", md)
+
+
 if __name__ == "__main__":
     unittest.main()

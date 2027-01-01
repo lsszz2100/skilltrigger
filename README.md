@@ -7,7 +7,7 @@
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-3776AB)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-15803D)](LICENSE)
 [![Dependencies: none](https://img.shields.io/badge/dependencies-none-555555)](skilltrigger.py)
-[![Tests: 71](https://img.shields.io/badge/tests-71%20passing-15803D)](tests/test_skilltrigger.py)
+[![Tests: 84](https://img.shields.io/badge/tests-84%20passing-15803D)](tests/test_skilltrigger.py)
 
 [English](README.md) · [한국어](docs/README.ko.md) · [日本語](docs/README.ja.md) · [简体中文](docs/README.zh.md)
 
@@ -67,6 +67,7 @@ skilltrigger examples/weekly-report          # runs: claude -p "<query>" --outpu
 skilltrigger examples/weekly-report --jobs 4    # run 4 queries at a time
 skilltrigger my-skill --json --fail-under 0.9   # CI-friendly report
 skilltrigger my-skill --dry-run                  # show the exact commands, run nothing
+skilltrigger my-skill --suggest                   # word-level diagnosis of failed queries
 ```
 
 ## The eval file
@@ -121,6 +122,7 @@ a `{query}` placeholder gets the query appended as its last argument.
 | `--fail-on-regression` | off | With `--compare`, exit 1 if any query regresses |
 | `--md FILE` | — | Write a Markdown report (`-` prints it to stdout instead of the table; skipped with `--dry-run`) |
 | `--badge FILE` | — | Write a shields.io endpoint JSON badge (`-` prints it after the table) |
+| `--suggest` | off | Add a description diagnosis: words missing from misses, words that pulled unwanted triggers in, and repeated words (skipped with `--dry-run`) |
 | `--json` | off | Machine-readable report |
 | `--dry-run` | off | Print the commands that would run |
 | `--seed N` | `7` | Seed for the demo agent's deterministic draw |
@@ -170,6 +172,45 @@ cat badge.json
 - Both file outputs are skipped with `--dry-run`, like `--save`. A path that cannot be written
   exits 2.
 
+## Description diagnosis: `--suggest`
+
+A PASS/FAIL table tells you which queries failed; `--suggest` adds a word-level reading of why. It
+compares each failed query with the words your `description` already uses.
+
+```sh
+skilltrigger examples/weekly-report --agent demo --seed 11 --suggest --fail-under 0
+```
+
+```text
+Description diagnosis
+  Description: 23 content words, 335 characters
+  Missed triggers (1) — words the query uses that the description never says:
+    - Can you put together my weekly report from the repo? I need to send it to my manager befo…
+        missing: repo
+  Unwanted triggers (2) — words shared with the description that pulled the query in; name that topic as out of scope:
+    - Write a monthly report of Q4 revenue from this CSV.
+        shared: report
+    - Can you review this pull request and tell me whether the retry logic is right?
+        shared: pull
+```
+
+- **Missed triggers** list the query's content words (lowercase, 3+ letters or digits, common words
+  and conversational filler removed) that the description never says — here the query's `repo`
+  against the description's `repository`. Words repeated across two or more misses are listed apart
+  on a `Repeated across misses:` line: those are a category worth covering, not words to paste.
+- **Unwanted triggers** list the words the description already shares with the query. That overlap
+  is where the boundary belongs ("does not turn a CSV into a revenue report").
+- A miss whose words all appear in the description prints `missing: none` — the wording is there, so
+  state the goal plainly ("Use when ...") instead of adding more words.
+- `--md FILE` / `--md -` gain a `### Description diagnosis` section (two small tables), and
+  `--suggest --json` adds a `suggestions` object to the report: `description_words`,
+  `description_chars`, `false_negatives` (each with `missing_words` and `overlap_words`),
+  `false_positives` (each with `shared_words`) and `repeated_missing_words`.
+- The word list comes from the same lowercase tokenizer the demo agent uses, so queries written in
+  Korean, Japanese or Chinese mostly yield empty lists; the counts still render.
+- The diagnosis prints after the table and any baseline comparison, before a `--badge -` line, and
+  is skipped with `--dry-run`.
+
 ## The loop it fits in
 
 1. Write 20 queries with labels.
@@ -204,7 +245,7 @@ examples/weekly-report/
   SKILL.md                           a spec-shaped example skill
   eval_queries.json                  12 labelled queries (7 should, 5 should not)
   scripts/commit_digest.py           the skill's bundled helper script
-tests/test_skilltrigger.py           71 unit and end-to-end tests
+tests/test_skilltrigger.py           84 unit and end-to-end tests
 docs/                                README and activity in ko / ja / zh
 ```
 

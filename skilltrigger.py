@@ -27,7 +27,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 
 DEFAULT_RUNS = 3
 DEFAULT_THRESHOLD = 0.5
@@ -593,6 +593,19 @@ def render_comparison(comparison: Dict[str, Any]) -> str:
     return re.sub(r"[\x00-\x09\x0b-\x1f\x7f-\x9f]", "", "\n".join(lines)) + "\n"
 
 
+SUGGEST_REPEAT_LIMIT = 12
+
+# Conversational filler that survives STOPWORDS. Harmless in a query, but too
+# generic to suggest adding to a description, so the diagnosis skips it.
+SUGGEST_FILLER = {
+    "actually", "already", "before", "being", "could", "doing", "done", "earlier",
+    "enough", "every", "give", "going", "know", "later", "look", "maybe", "might",
+    "must", "okay", "pretty", "put", "quite", "rather", "really", "right", "said",
+    "send", "since", "soon", "something", "still", "take", "tell", "thing", "things",
+    "think", "today", "together", "tomorrow", "tonight", "typing", "wondering",
+}
+
+
 def _md_cell(text: Any) -> str:
     """One line of untrusted text that is safe inside a Markdown table cell."""
     flat = " ".join(str(text).split())
@@ -669,7 +682,127 @@ def render_markdown(report: Dict[str, Any]) -> str:
                 lines.append(f"| {label} | {row['baseline_count']} | {row['current_count']} | "
                              f"{_md_cell(row['query'])} |")
         lines.append("")
+    suggestions = report.get("suggestions")
+    if isinstance(suggestions, dict):
+        lines.extend(_markdown_suggestions(suggestions))
     return "\n".join(lines).rstrip("\n") + "\n"
+
+
+def _markdown_suggestions(suggestions: Dict[str, Any]) -> List[str]:
+    lines: List[str] = ["### Description diagnosis", ""]
+    lines.append(f"Description: {suggestions['description_words']} content words, "
+                 f"{suggestions['description_chars']} characters.")
+    lines.append("")
+    misses = suggestions["false_negatives"]
+    unwanted = suggestions["false_positives"]
+    if not misses and not unwanted:
+        lines.append("No missed or unwanted triggers to diagnose.")
+        lines.append("")
+        return lines
+    if misses:
+        lines.append("**Missed triggers — words the query uses that the description never says**")
+        lines.append("")
+        lines.append("| Query | Missing words | Already shared |")
+        lines.append("| --- | --- | --- |")
+        for item in misses:
+            missing = ", ".join(item["missing_words"]) or "none — state the goal plainly (\"Use when ...\")"
+            shared = ", ".join(item["overlap_words"]) or "—"
+            lines.append(f"| {_md_cell(item['query'])} | {_md_cell(missing)} | {_md_cell(shared)} |")
+        lines.append("")
+    if unwanted:
+        lines.append("**Unwanted triggers — words shared with the description; name that topic as out of scope**")
+        lines.append("")
+        lines.append("| Query | Shared words |")
+        lines.append("| --- | --- |")
+        for item in unwanted:
+            shared = ", ".join(item["shared_words"]) or "none — add a short boundary (\"does not ...\")"
+            lines.append(f"| {_md_cell(item['query'])} | {_md_cell(shared)} |")
+        lines.append("")
+    if misses:
+        repeated = suggestions["repeated_missing_words"]
+        if repeated:
+            listed = ", ".join(f"{_md_cell(item['word'])} ({item['missed_queries']})" for item in repeated)
+            lines.append(f"**Repeated across misses:** {listed} — cover that category in the description "
+                         "rather than pasting the exact words.")
+            lines.append("")
+    return lines
+
+
+def build_suggestions(skill: Dict[str, str], report: Dict[str, Any]) -> Dict[str, Any]:
+    """Diagnose the failed queries against the words the description uses.
+
+    A missed trigger points at what the description never says: the content
+    words the query uses that the description lacks. An unwanted trigger points
+    at the opposite — the words the query shares with the description, which
+    is where a boundary ("does not ...") belongs. Words come from the same
+    lowercase tokenizer the demo agent uses (3+ letters or digits, common
+    words removed), so non-Latin queries mostly yield an empty word list.
+    """
+    description_words = _tokens(skill["description"])
+    misses: List[Dict[str, Any]] = []
+    unwanted: List[Dict[str, Any]] = []
+    miss_counts: Counter = Counter()
+    for row in report["queries"]:
+        if row["passed"]:
+            continue
+        words = _tokens(row["query"])
+        if row["should_trigger"]:
+            missing = sorted(words - description_words - SUGGEST_FILLER)
+            for word in missing:
+                miss_counts[word] += 1
+            misses.append({"query": row["query"], "missing_words": missing,
+                           "overlap_words": sorted(words & description_words)})
+        else:
+            unwanted.append({"query": row["query"],
+                             "shared_words": sorted(words & description_words)})
+    repeated = [{"word": word, "missed_queries": count}
+                for word, count in sorted(miss_counts.items(), key=lambda kv: (-kv[1], kv[0]))
+                if count >= 2][:SUGGEST_REPEAT_LIMIT]
+    return {
+        "description_chars": len(skill["description"]),
+        "description_words": len(description_words),
+        "false_negatives": misses,
+        "false_positives": unwanted,
+        "repeated_missing_words": repeated,
+    }
+
+
+def render_suggestions(suggestions: Dict[str, Any]) -> str:
+    """A plain-text description diagnosis for the terminal report."""
+    lines: List[str] = ["", "Description diagnosis",
+                        f"  Description: {suggestions['description_words']} content words, "
+                        f"{suggestions['description_chars']} characters"]
+    misses = suggestions["false_negatives"]
+    unwanted = suggestions["false_positives"]
+    if not misses and not unwanted:
+        lines.append("  No missed or unwanted triggers to diagnose.")
+        return "\n".join(lines) + "\n"
+    if misses:
+        lines.append(f"  Missed triggers ({len(misses)}) — words the query uses that the "
+                     "description never says:")
+        for item in misses:
+            lines.append(f"    - {_short(item['query'], 90)}")
+            if item["missing_words"]:
+                lines.append(f"        missing: {_short(', '.join(item['missing_words']), 100)}")
+            else:
+                lines.append("        missing: none — every content word already appears in the "
+                             "description; state this goal plainly (\"Use when ...\")")
+    if unwanted:
+        lines.append(f"  Unwanted triggers ({len(unwanted)}) — words shared with the description "
+                     "that pulled the query in; name that topic as out of scope:")
+        for item in unwanted:
+            lines.append(f"    - {_short(item['query'], 90)}")
+            if item["shared_words"]:
+                lines.append(f"        shared: {_short(', '.join(item['shared_words']), 100)}")
+            else:
+                lines.append("        shared: none — add a short boundary (\"does not ...\")")
+    if misses:
+        repeated = suggestions["repeated_missing_words"]
+        if repeated:
+            listed = ", ".join(f"{item['word']} ({item['missed_queries']})" for item in repeated)
+            lines.append(f"  Repeated across misses: {listed}")
+            lines.append("  Cover that category in the description rather than pasting the exact words.")
+    return "\n".join(lines) + "\n"
 
 
 def badge_color(pass_rate: float) -> str:
@@ -742,6 +875,9 @@ def make_parser() -> argparse.ArgumentParser:
                         "Useful for a GitHub Actions step summary.")
     p.add_argument("--badge", metavar="FILE",
                    help="Write a shields.io endpoint JSON badge to FILE (use - for stdout).")
+    p.add_argument("--suggest", action="store_true",
+                   help="Add a description diagnosis: words missing from missed triggers, "
+                        "words that pulled unwanted triggers in, and words repeated across misses.")
     p.add_argument("--json", action="store_true", help="Print the report as JSON.")
     p.add_argument("--dry-run", action="store_true",
                    help="Print the commands that would run, without running them.")
@@ -830,6 +966,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         report["comparison"] = compare_reports(report, baseline)
         report["comparison"]["baseline_file"] = Path(args.compare).name
 
+    if args.suggest:
+        report["suggestions"] = build_suggestions(skill, report)
+
     if args.json or args.save is not None:
         payload = json.dumps(report, ensure_ascii=False, indent=2) + "\n"
         if args.save is not None:
@@ -862,6 +1001,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         sys.stdout.write(render_table(report))
         if baseline is not None:
             sys.stdout.write(render_comparison(report["comparison"]))
+        if args.suggest:
+            sys.stdout.write(render_suggestions(report["suggestions"]))
         if args.badge == "-":
             sys.stdout.write(json.dumps(render_badge(report), ensure_ascii=False) + "\n")
 

@@ -7,7 +7,7 @@
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-3776AB)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-15803D)](../LICENSE)
 [![Dependencies: none](https://img.shields.io/badge/dependencies-none-555555)](../skilltrigger.py)
-[![Tests: 71](https://img.shields.io/badge/tests-71%20passing-15803D)](../tests/test_skilltrigger.py)
+[![Tests: 84](https://img.shields.io/badge/tests-84%20passing-15803D)](../tests/test_skilltrigger.py)
 
 [English](../README.md) · [한국어](README.ko.md) · [日本語](README.ja.md) · [简体中文](README.zh.md)
 
@@ -59,6 +59,7 @@ skilltrigger examples/weekly-report              # claude -p "<クエリ>" --out
 skilltrigger examples/weekly-report --jobs 4      # クエリ 4 件を同時に実行
 skilltrigger my-skill --json --fail-under 0.9    # CI 向けレポート
 skilltrigger my-skill --dry-run                  # 実行するコマンドだけ表示
+skilltrigger my-skill --suggest                   # 失敗したクエリを単語単位で診断
 ```
 
 ## 評価ファイル
@@ -111,6 +112,7 @@ skilltrigger my-skill --dry-run                  # 実行するコマンドだ�
 | `--fail-on-regression` | オフ | `--compare` でクエリが 1 件でも悪化したら終了コード 1 |
 | `--md FILE` | — | Markdown レポートを保存（`-` なら表の代わりに stdout へ出力、`--dry-run` 時はスキップ） |
 | `--badge FILE` | — | shields.io エンドポイント JSON バッジを保存（`-` なら表の後に出力） |
+| `--suggest` | オフ | 説明の診断を追加 — 発火しなかったクエリにない単語、誤発火クエリと重なった単語、複数のクエリで繰り返された単語（`--dry-run` 時はスキップ） |
 | `--json` | オフ | JSON レポート |
 | `--dry-run` | オフ | 実行するコマンドだけ表示 |
 | `--seed N` | `7` | demo エージェントの決定論的な抽選シード |
@@ -152,6 +154,34 @@ cat badge.json
 - `--md FILE` は Markdown レポートを書きます。要約行、クエリごとの表、発火しなかった・誤って発火したクエリ、そして `--compare` を付けたときは基準との差分と変化したクエリの表まで入ります。`--md -` は端末の表の代わりにこのレポートを stdout へ出します（`--json` とは併用できません）。
 - `--badge FILE` は shields.io エンドポイント JSON（schemaVersion 1）を書きます。README では `https://img.shields.io/endpoint?url=<badge.json の raw URL>` で表示します。色の帯: 100% brightgreen、90% 以上 green、75% 以上 yellowgreen、50% 以上 yellow、25% 以上 orange、それ未満 red。
 - どちらのファイル出力も `--save` と同じく `--dry-run` ではスキップします。書けないパスなら終了コード 2 です。
+
+## 説明の診断: `--suggest`
+
+PASS/FAIL の表はどのクエリが失敗したかを教えます。`--suggest` はその理由を単語の単位で読み解きます。失敗したクエリを、いま `description` が使っている単語と突き合わせます。
+
+```sh
+skilltrigger examples/weekly-report --agent demo --seed 11 --suggest --fail-under 0
+```
+
+```text
+Description diagnosis
+  Description: 23 content words, 335 characters
+  Missed triggers (1) — words the query uses that the description never says:
+    - Can you put together my weekly report from the repo? I need to send it to my manager befo…
+        missing: repo
+  Unwanted triggers (2) — words shared with the description that pulled the query in; name that topic as out of scope:
+    - Write a monthly report of Q4 revenue from this CSV.
+        shared: report
+    - Can you review this pull request and tell me whether the retry logic is right?
+        shared: pull
+```
+
+- **発火しなかったクエリ**は、クエリの内容語（小文字・英字または数字 3 文字以上、一般語と口語の余りは除く）のうち説明に出てこないものを並べます。上の例ではクエリの `repo` が説明の `repository` とつながっていません。2 件以上のクエリで繰り返された単語は `Repeated across misses:` の行に別に並びます。それは貼り付ける語ではなく、説明にカテゴリとして入れるべき話題です。
+- **誤発火したクエリ**は、説明がすでにクエリと共有している単語を並べます。その重なりが境界を書く場所です（「CSV を売上レポートにはしない」）。
+- すべての語がすでに説明にあるのに失敗した場合は `missing: none` と表示します。語はあるので足さず、目的をはっきり書いてください（「Use when ...」）。
+- `--md FILE`・`--md -` には `### Description diagnosis` の節（小さな表 2 つ）が加わり、`--suggest --json` はレポートに `suggestions` オブジェクトを足します: `description_words`、`description_chars`、`false_negatives`（各 `missing_words`・`overlap_words`）、`false_positives`（各 `shared_words`）、`repeated_missing_words`。
+- 単語リストは demo エージェントと同じ小文字トークナイザを使うため、日本語・韓国語・中国語のクエリは多くが空のリストになります。文字数・語数はそのまま表示されます。
+- 診断は表と基準比較の後、`--badge -` の行の前に出力され、`--dry-run` ではスキップします。
 
 ## 組み込むループ
 
